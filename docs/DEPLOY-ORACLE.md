@@ -53,7 +53,7 @@ Dùng **Reserved public IP** để IP không đổi khi restart.
 chmod 600 sonhat.key
 ssh -i sonhat.key ubuntu@<public-ip>
 
-curl -fsSL https://raw.githubusercontent.com/chison2022/longlinh/main/packaging/linux/server-setup.sh -o /tmp/server-setup.sh
+curl -fsSL https://raw.githubusercontent.com/phamvanhuy1006/sonhat-bot/main/packaging/linux/server-setup.sh -o /tmp/server-setup.sh
 bash /tmp/server-setup.sh main
 ```
 

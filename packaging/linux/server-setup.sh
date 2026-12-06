@@ -4,7 +4,7 @@
 # Khong chua bi mat nao: .env va certs/aiven-ca.pem chep rieng sau.
 set -euo pipefail
 
-REPO="https://github.com/chison2022/longlinh.git"
+REPO="https://github.com/phamvanhuy1006/sonhat-bot.git"
 BRANCH="${1:-main}"
 APP="/opt/sonhat"
 LOGS="/var/log/sonhat"

@@ -22,7 +22,7 @@
 
 Nhập danh sách 150 thành viên chạy khoảng 300 query nối tiếp: ở Việt Nam ~25 giây, trên server ~4,5 giây.
 
-> **Repo GitHub `chison2022/longlinh` là PUBLIC.** Không bao giờ commit `.env`, `certs/`, `docs/demo/` hay bất kỳ key nào. `.gitignore` đã chặn sẵn, đừng dùng `git add -f`.
+> **Repo GitHub `phamvanhuy1006/sonhat-bot` là PUBLIC.** Không bao giờ commit `.env`, `certs/`, `docs/demo/` hay bất kỳ key nào. `.gitignore` đã chặn sẵn, đừng dùng `git add -f`.
 >
 > **Chỉ được chạy MỘT bot cùng lúc.** Một token Discord = một process. Bot Windows đang tắt; đừng bật lại.
 
@@ -100,7 +100,7 @@ sudo systemctl restart sonhat
 `packaging/linux/server-setup.sh` làm hết phần máy chủ (Node 24, swap, user `sonhat`, clone, logrotate, systemd) và không chứa bí mật nào:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/chison2022/longlinh/main/packaging/linux/server-setup.sh -o /tmp/server-setup.sh
+curl -fsSL https://raw.githubusercontent.com/phamvanhuy1006/sonhat-bot/main/packaging/linux/server-setup.sh -o /tmp/server-setup.sh
 bash /tmp/server-setup.sh main
 ```
 

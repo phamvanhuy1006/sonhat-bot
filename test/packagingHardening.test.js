@@ -34,14 +34,14 @@ describe('app.js start order (M3, L2, L5)', () => {
 });
 
 describe('log dir and fonts fallback (H1, L3)', () => {
-  it('--log-dir beats LONGLINH_LOG_DIR; unpackaged default is <repo>/logs', () => {
-    assert.equal(logDir({ argv: ['node', 'x', '--log-dir=D:\\L'], env: { LONGLINH_LOG_DIR: 'E:\\o' } }), 'D:\\L');
-    assert.equal(logDir({ argv: [], env: { LONGLINH_LOG_DIR: 'E:\\o' } }), 'E:\\o');
+  it('--log-dir beats SONHAT_LOG_DIR; unpackaged default is <repo>/logs', () => {
+    assert.equal(logDir({ argv: ['node', 'x', '--log-dir=D:\\L'], env: { SONHAT_LOG_DIR: 'E:\\o' } }), 'D:\\L');
+    assert.equal(logDir({ argv: [], env: { SONHAT_LOG_DIR: 'E:\\o' } }), 'E:\\o');
     assert.equal(logDir({ argv: [], env: {} }), path.join(root, 'logs'));
   });
 
-  it('packaged default is %ProgramData%\\LongLinh\\logs and app.js no longer logs under the install dir', () => {
-    assert.match(read('src', 'paths.js'), /env\.ProgramData \|\| 'C:\\\\ProgramData', 'LongLinh', 'logs'/);
+  it('packaged default is %ProgramData%\\SoNhat\\logs and app.js no longer logs under the install dir', () => {
+    assert.match(read('src', 'paths.js'), /env\.ProgramData \|\| 'C:\\\\ProgramData', 'SoNhat', 'logs'/);
     assert.match(read('app.js'), /installFileLogging\(logDir\(\), \{ monitorOnly: !isPackaged\(\) \}\)/); // also when not packaged: observe-only fatal handlers
     assert.doesNotMatch(read('app.js'), /appRoot\(\), 'logs'/);
   });
@@ -53,29 +53,29 @@ describe('log dir and fonts fallback (H1, L3)', () => {
     fs.writeFileSync(path.join(src, 'a.ttf'), 'x');
     fs.writeFileSync(path.join(tmp, 'blocker'), 'file'); // mkdir below a file fails -> fallback
     const out = ensureRealDir(src, path.join(tmp, 'blocker', 'dst'), ['a.ttf']);
-    assert.match(path.basename(out), /^longlinh-assets-.{6}$/);
+    assert.match(path.basename(out), /^sonhat-assets-.{6}$/);
     assert.ok(fs.existsSync(path.join(out, 'a.ttf')));
-    assert.doesNotMatch(read('src', 'paths.js'), /'longlinh-assets', path\.basename/);
+    assert.doesNotMatch(read('src', 'paths.js'), /'sonhat-assets', path\.basename/);
     fs.rmSync(out, { recursive: true, force: true });
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 });
 
 describe('installer hardening: static checks of packaging files', () => {
-  const iss = read('packaging', 'longlinh.iss');
+  const iss = read('packaging', 'sonhat.iss');
   const ps = read('packaging', 'install-task.ps1');
 
   it('installs into Program Files, nothing writable by normal users (C1)', () => {
-    assert.match(iss, /^DefaultDirName=\{autopf\}\\LongLinh$/m);
+    assert.match(iss, /^DefaultDirName=\{autopf\}\\SoNhat$/m);
     assert.doesNotMatch(iss, /users-modify/i);
-    assert.doesNotMatch(iss, /C:\\LongLinh/);
+    assert.doesNotMatch(iss, /C:\\SoNhat/);
     assert.match(iss, /^UsePreviousAppDir=no$/m);
     assert.doesNotMatch(iss, /^\[Dirs\]/m);
     assert.doesNotMatch(iss, /^\[Run\]/m); // every PowerShell/icacls call is a checked Exec
   });
 
   it('ACL steps: install dir, ProgramData log dir, .env; abort when icacls fails (H1/H2/M1)', () => {
-    assert.match(iss, /\{commonappdata\}\\LongLinh/);
+    assert.match(iss, /\{commonappdata\}\\SoNhat/);
     assert.match(iss, /logDir := dataDir \+ '\\logs'/);
     assert.match(iss, /SID_LOCALSERVICE = '\*S-1-5-19'/);
     assert.match(iss, /\/inheritance:r \/grant:r/);
@@ -131,7 +131,7 @@ describe('installer hardening: static checks of packaging files', () => {
 
   it('status script reads the ProgramData log and uses 127.0.0.1 (H1, L5)', () => {
     const st = read('packaging', 'status.ps1');
-    assert.match(st, /\$env:ProgramData 'LongLinh\\logs\\longlinh\.log'/);
+    assert.match(st, /\$env:ProgramData 'SoNhat\\logs\\sonhat\.log'/);
     assert.match(st, /127\.0\.0\.1/);
     assert.doesNotMatch(st, /Join-Path \$dir 'logs/);
   });
@@ -141,7 +141,7 @@ describe('installer hardening: static checks of packaging files', () => {
     assert.doesNotMatch(t, /Zalo/i);
     assert.match(t, /kênh KHÁC/);
     assert.match(t, /BẢO MẬT/);
-    assert.match(t, /C:\\ProgramData\\LongLinh\\logs/);
-    assert.doesNotMatch(t, /C:\\LongLinh/);
+    assert.match(t, /C:\\ProgramData\\SoNhat\\logs/);
+    assert.doesNotMatch(t, /C:\\SoNhat/);
   });
 });

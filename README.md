@@ -1,6 +1,6 @@
-# Long Linh — bot Discord quản lý bang hội Nghịch Thủy Hàn
+# Sơ Nhất — bot Discord quản lý bang hội Nghịch Thủy Hàn
 
-Long Linh là bot Discord cho các bang hội trong game **Nghịch Thủy Hàn**. Thành viên và quản lý thao tác gần như hoàn toàn bằng **nút bấm, menu và form** ngay trong Discord. Lệnh gõ tay chỉ có một: `/setup`, dùng lúc cài đặt.
+Sơ Nhất là bot Discord cho các bang hội trong game **Nghịch Thủy Hàn**. Thành viên và quản lý thao tác gần như hoàn toàn bằng **nút bấm, menu và form** ngay trong Discord. Lệnh gõ tay chỉ có một: `/setup`, dùng lúc cài đặt.
 
 Bot lo phần việc lặp lại hằng tuần của ban quản lý: mở đăng ký bang chiến, nhắc người chưa báo danh, đối chiếu danh sách trong game với Discord, báo ai đã rời bang, dựng báo cáo cho ban quản lý. Bot cũng có sự kiện bang, hòm thư góp ý ẩn danh và cổng duyệt người mới.
 
@@ -230,12 +230,12 @@ npm run package -- --env <file.env>   # dùng một file .env khác
 
 Kết quả nằm trong `dist/`:
 
-- `LongLinh.exe`: bot đóng gói một file (Node 24).
-- `LongLinh-Setup.exe`: bộ cài Inno Setup **có mã hoá**. Mật khẩu ngẫu nhiên ghi vào `dist/INSTALLER-PASSWORD.txt` và đổi sau mỗi lần build.
+- `SoNhat.exe`: bot đóng gói một file (Node 24).
+- `SoNhat-Setup.exe`: bộ cài Inno Setup **có mã hoá**. Mật khẩu ngẫu nhiên ghi vào `dist/INSTALLER-PASSWORD.txt` và đổi sau mỗi lần build.
 
-Bộ cài chép bot cùng `.env` và chứng chỉ CA, khoá quyền truy cập thư mục, tạo Scheduled Task chạy bot khi bật máy (kể cả chưa đăng nhập) và tự khởi động lại khi lỗi. Nó cũng thêm lối tắt "Long Linh – Trạng thái". Chi tiết ở `docs/DEPLOY.md`.
+Bộ cài chép bot cùng `.env` và chứng chỉ CA, khoá quyền truy cập thư mục, tạo Scheduled Task chạy bot khi bật máy (kể cả chưa đăng nhập) và tự khởi động lại khi lỗi. Nó cũng thêm lối tắt "Sơ Nhất – Trạng thái". Chi tiết ở `docs/DEPLOY.md`.
 
-> Gửi file `LongLinh-Setup.exe` và mật khẩu qua **hai kênh khác nhau**, vì bộ cài chứa `.env` (token, mật khẩu database).
+> Gửi file `SoNhat-Setup.exe` và mật khẩu qua **hai kênh khác nhau**, vì bộ cài chứa `.env` (token, mật khẩu database).
 
 ---
 

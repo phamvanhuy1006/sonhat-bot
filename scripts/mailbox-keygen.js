@@ -1,7 +1,7 @@
 // One-time setup of the anonymous mailbox: makes an RSA-3072 key pair.
 //   npm run mail:keygen -- [--out <private key file>] [--pub <public key file>] [--force]
 // - the PUBLIC key goes to config/mailbox-public.pem (commit it, it ships in the build; the bot only encrypts with it),
-// - the PRIVATE key goes, encrypted with a passphrase, to --out (default %USERPROFILE%\LongLinh-mailbox-private.pem). Keep it ONLY on
+// - the PRIVATE key goes, encrypted with a passphrase, to --out (default %USERPROFILE%\SoNhat-mailbox-private.pem). Keep it ONLY on
 //   your own PC (never in the repo, never on the machine the bot runs on): it is the only way to find out who wrote an anonymous letter.
 // The passphrase is asked twice (typing hidden), at least 14 characters; it is NEVER read from an environment variable or the .env.
 // The PKCS#8 wrapper (aes-256-cbc, PBKDF2 with OpenSSL's modest iteration count) leaves the passphrase as the real protection of the file:

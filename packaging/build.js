@@ -1,6 +1,6 @@
-// npm run package -> dist/LongLinh.exe (single executable via @yao-pkg/pkg) + dist/LongLinh-Setup.exe (Inno Setup).
+// npm run package -> dist/SoNhat.exe (single executable via @yao-pkg/pkg) + dist/SoNhat-Setup.exe (Inno Setup).
 // The installer embeds ./.env (secrets): it is encrypted with a password (env INSTALLER_PASSWORD, else a random one written
-// ONLY to dist/INSTALLER-PASSWORD.txt). dist/ is git-ignored; never share LongLinh-Setup.exe publicly and send the password
+// ONLY to dist/INSTALLER-PASSWORD.txt). dist/ is git-ignored; never share SoNhat-Setup.exe publicly and send the password
 // through a different channel than the file.
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
@@ -47,7 +47,7 @@ function findIscc() {
   return found;
 }
 
-// --env <path> --out <dir> (both optional). Defaults: <repo>/.env and <repo>/dist. --wsb also writes LongLinh-test.wsb into --out
+// --env <path> --out <dir> (both optional). Defaults: <repo>/.env and <repo>/dist. --wsb also writes SoNhat-test.wsb into --out
 // (the sandbox config, HostFolder = the out dir); off by default so dist/ keeps only the two exes and the password file.
 function parseArgs(argv) {
   const opts = { env: path.join(root, '.env'), out: path.join(root, 'dist'), wsb: false };
@@ -177,10 +177,10 @@ function main(argv = process.argv.slice(2)) {
     fs.rmSync(stage, { recursive: true, force: true });
     fs.mkdirSync(path.join(stage, 'tools'), { recursive: true });
 
-    console.log(`> pkg: building ${path.join(out, 'LongLinh.exe')}`);
-    execFileSync('npx', ['pkg', '.', '--target', 'node24-win-x64', '--compress', 'GZip', '--output', '"' + path.join(out, 'LongLinh.exe') + '"'], { cwd: root, stdio: 'inherit', shell: true, env: pkgEnv() });
+    console.log(`> pkg: building ${path.join(out, 'SoNhat.exe')}`);
+    execFileSync('npx', ['pkg', '.', '--target', 'node24-win-x64', '--compress', 'GZip', '--output', '"' + path.join(out, 'SoNhat.exe') + '"'], { cwd: root, stdio: 'inherit', shell: true, env: pkgEnv() });
 
-    fs.copyFileSync(path.join(out, 'LongLinh.exe'), path.join(stage, 'LongLinh.exe'));
+    fs.copyFileSync(path.join(out, 'SoNhat.exe'), path.join(stage, 'SoNhat.exe'));
     fs.copyFileSync(envFile, path.join(stage, '.env'));
     const ca = pgCaPath(fs.readFileSync(envFile, 'utf8'));
     if (ca) {
@@ -201,15 +201,15 @@ function main(argv = process.argv.slice(2)) {
     if (generated) fs.writeFileSync(passwordFile, `${password}\n`, { mode: 0o600 });
     else fs.rmSync(passwordFile, { force: true }); // do not leave a stale password for an installer built with another one
 
-    console.log(`> Inno Setup: building ${path.join(out, 'LongLinh-Setup.exe')}`);
-    runIscc(findIscc(), [`/DStageDir=${stage}`, `/DOutDir=${out}`, `/DAppVersion=${version}`, path.join(__dirname, 'longlinh.iss')], password);
+    console.log(`> Inno Setup: building ${path.join(out, 'SoNhat-Setup.exe')}`);
+    runIscc(findIscc(), [`/DStageDir=${stage}`, `/DOutDir=${out}`, `/DAppVersion=${version}`, path.join(__dirname, 'sonhat.iss')], password);
     if (wsb) {
-      const wsbFile = path.join(out, 'LongLinh-test.wsb');
-      fs.writeFileSync(wsbFile, renderWsb(fs.readFileSync(path.join(__dirname, 'sandbox', 'LongLinh-test.wsb'), 'utf8'), out));
+      const wsbFile = path.join(out, 'SoNhat-test.wsb');
+      fs.writeFileSync(wsbFile, renderWsb(fs.readFileSync(path.join(__dirname, 'sandbox', 'SoNhat-test.wsb'), 'utf8'), out));
       console.log(`Sandbox config: ${wsbFile}`);
     }
     console.log(generated ? `Installer password: written to ${passwordFile} (send it by a different channel than the Setup file)` : 'Installer password: taken from INSTALLER_PASSWORD');
-    for (const f of ['LongLinh.exe', 'LongLinh-Setup.exe']) console.log(`${f}: ${(fs.statSync(path.join(out, f)).size / 1048576).toFixed(1)} MB`);
+    for (const f of ['SoNhat.exe', 'SoNhat-Setup.exe']) console.log(`${f}: ${(fs.statSync(path.join(out, f)).size / 1048576).toFixed(1)} MB`);
   } finally {
     fs.rmSync(stage, { recursive: true, force: true }); // never leave a copy of .env lying around, even when the build failed
   }

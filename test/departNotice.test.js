@@ -40,8 +40,8 @@ describe('findDeparted', () => {
     assert.deepEqual(out, []);
   });
   it('a linked name that is itself cut ("Abc…") is present while any roster name starts with it', () => {
-    assert.deepEqual(findDeparted([link(1, 'Long Linh Đại Hiệp…')], roster('Long Linh Đại Hiệp Số Một'), here(1)), []);
-    assert.deepEqual(ids(findDeparted([link(1, 'Long Linh Đại Hiệp…')], roster('Kelo'), here(1))), [sid(1)]);
+    assert.deepEqual(findDeparted([link(1, 'Sơ Nhất Đại Hiệp…')], roster('Sơ Nhất Đại Hiệp Số Một'), here(1)), []);
+    assert.deepEqual(ids(findDeparted([link(1, 'Sơ Nhất Đại Hiệp…')], roster('Kelo'), here(1))), [sid(1)]);
   });
   it('only people still in the server; bots are skipped (by link flag or by the server member info)', () => {
     const linked = [link(1, 'Gone1'), link(2, 'Gone2'), link(3, 'Gone3'), link(4, 'Gone4', 'admin', { bot: true })];
@@ -74,7 +74,7 @@ describe('findDeparted', () => {
   });
   it('a roster name cut as "..." counts as cut', () => {
     assert.deepEqual(findDeparted([link(1, 'Nguyen Van Anh Tuan')], roster('Nguyễn Văn An...'), here(1)), []);
-    assert.deepEqual(findDeparted([link(1, 'Long Linh Đại Hiệp...')], roster('Long Linh Đại Hiệp Số Một'), here(1)), []);
+    assert.deepEqual(findDeparted([link(1, 'Sơ Nhất Đại Hiệp...')], roster('Sơ Nhất Đại Hiệp Số Một'), here(1)), []);
   });
   it('sorted by the name shown', () => {
     const out = findDeparted([link(1, 'X1', 'admin', { displayName: 'Zed' }), link(2, 'X2', 'admin', { displayName: 'Anh' })], roster('Kelo'), here(1, 2));

@@ -10,7 +10,7 @@ const { resolvePassword, parseArgs, readPort, runIscc } = require('../packaging/
 
 const root = path.join(__dirname, '..');
 const read = (...p) => fs.readFileSync(path.join(root, ...p), 'utf8');
-const iss = read('packaging', 'longlinh.iss');
+const iss = read('packaging', 'sonhat.iss');
 const prep = iss.slice(iss.indexOf('function PrepareToInstall'), iss.indexOf('procedure CurStepChanged'));
 const uninst = iss.slice(iss.indexOf('procedure CurUninstallStepChanged'));
 
@@ -158,7 +158,7 @@ describe('LOW-1/2/3: installer password and build.js', () => {
   });
 });
 
-describe('LOW-4/5: failure paths restore the old bot; legacy C:\\LongLinh', () => {
+describe('LOW-4/5: failure paths restore the old bot; legacy C:\\SoNhat', () => {
   it('every PrepareToInstall error after the stop goes through FailInstall (re-enable + start + say if running)', () => {
     const afterStop = prep.slice(prep.indexOf('BotStopped := True'));
     const results = afterStop.match(/Result := [^\n]*/g);
@@ -175,9 +175,9 @@ describe('LOW-4/5: failure paths restore the old bot; legacy C:\\LongLinh', () =
     assert.ok(iss.indexOf("'scheduled task'") < iss.indexOf('InstallDone := True'));
   });
 
-  it('legacy C:\\LongLinh: only stops the process (path match) and tells the admin; never deletes', () => {
+  it('legacy C:\\SoNhat: only stops the process (path match) and tells the admin; never deletes', () => {
     const f = iss.slice(iss.indexOf('procedure RemoveLegacyInstall'), iss.indexOf('function PrepareToInstall'));
-    assert.match(f, /\{sd\}\\LongLinh/);
+    assert.match(f, /\{sd\}\\SoNhat/);
     assert.match(f, /\$_\.Path -eq/);
     assert.match(f, /thủ công/);
     assert.match(f, /rotate/);
@@ -209,7 +209,7 @@ describe('LOW-7: status.ps1 verifies the listener; port.txt', () => {
     assert.match(st, /port\.txt/);
     assert.match(st, /Get-NetTCPConnection -State Listen -LocalPort \$port/);
     assert.match(st, /127\.0\.0\.1/);
-    assert.match(st, /\$owner\.Name -ne 'LongLinh'/);
+    assert.match(st, /\$owner\.Name -ne 'SoNhat'/);
     assert.match(st, /bị chương trình khác chiếm/);
     assert.ok(st.indexOf('OwningProcess') < st.indexOf('Invoke-RestMethod'));
     assert.doesNotMatch(st, /Select-String -Path[^\n]*\.env/); // does not read the secret .env any more
@@ -226,7 +226,7 @@ describe('LOW-7: status.ps1 verifies the listener; port.txt', () => {
 });
 
 describe('sandbox support files', () => {
-  const wsb = read('packaging', 'sandbox', 'LongLinh-test.wsb');
+  const wsb = read('packaging', 'sandbox', 'SoNhat-test.wsb');
   it('wsb: networking disabled, folder read-only, tuser created', () => {
     assert.match(wsb, /<Networking>Disable<\/Networking>/);
     assert.match(wsb, /<ReadOnly>true<\/ReadOnly>/);

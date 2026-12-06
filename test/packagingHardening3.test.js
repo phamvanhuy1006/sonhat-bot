@@ -11,7 +11,7 @@ const root = path.join(__dirname, '..');
 // The working tree may hold CRLF (core.autocrlf on Windows); every marker below is written with LF.
 const CR = String.fromCharCode(13);
 const read = (...p) => fs.readFileSync(path.join(root, ...p), 'utf8').split(CR).join('');
-const iss = read('packaging', 'longlinh.iss');
+const iss = read('packaging', 'sonhat.iss');
 const prep = iss.slice(iss.indexOf('function PrepareToInstall'), iss.indexOf('procedure CurStepChanged'));
 
 describe('MEDIUM-A: icacls /L and the second guard check', () => {
@@ -37,7 +37,7 @@ describe('MEDIUM-A: icacls /L and the second guard check', () => {
   });
 });
 
-describe('MEDIUM-B: legacy C:\LongLinh is never deleted', () => {
+describe('MEDIUM-B: legacy C:\SoNhat is never deleted', () => {
   const f = iss.slice(iss.indexOf('procedure RemoveLegacyInstall'), iss.indexOf('function PrepareToInstall'));
   it('no deletion of any kind in the legacy routine or anywhere else for {sd}', () => {
     assert.doesNotMatch(f, /DeleteFile|DelTree|DeleteKnown|Purge|Remove-Item|Delete\(/);
@@ -53,7 +53,7 @@ describe('MEDIUM-B: legacy C:\LongLinh is never deleted', () => {
     const c = read('packaging', 'sandbox', 'CHECKLIST.md');
     const sec = c.slice(c.indexOf('## 14.'));
     assert.match(sec, /NOTHING is deleted/);
-    assert.doesNotMatch(sec, /ONLY `\.env` and `LongLinh\.exe` were deleted/);
+    assert.doesNotMatch(sec, /ONLY `\.env` and `SoNhat\.exe` were deleted/);
   });
 });
 
@@ -108,7 +108,7 @@ describe('INFO-5: pkg child gets a minimal env', () => {
 });
 
 describe('sandbox .wsb', () => {
-  const wsb = read('packaging', 'sandbox', 'LongLinh-test.wsb');
+  const wsb = read('packaging', 'sandbox', 'SoNhat-test.wsb');
   it('locks down redirections and uses a placeholder host folder', () => {
     for (const k of ['Networking', 'ClipboardRedirection', 'PrinterRedirection', 'AudioInput', 'VideoInput']) assert.match(wsb, new RegExp(`<${k}>Disable</${k}>`), k);
     assert.match(wsb, /<ProtectedClient>Enable<\/ProtectedClient>/);

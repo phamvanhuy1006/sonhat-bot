@@ -94,7 +94,7 @@ describe('logFile redaction', () => {
     log.write('2026-10-14T00:00:00.000Z ERROR connect failed mongodb+srv://bot:s3cret-pass@cluster0.example.mongodb.net/db');
     log.write('Bearer abcdef.123456 in a header');
     log.write('ERROR connect failed postgres://avnadmin:pg-s3cret@pg-x.aivencloud.com:12345/defaultdb');
-    const text = fs.readFileSync(path.join(dir, 'longlinh.log'), 'utf8');
+    const text = fs.readFileSync(path.join(dir, 'sonhat.log'), 'utf8');
     assert.ok(!text.includes('s3cret-pass') && !text.includes('abcdef.123456') && !text.includes('pg-s3cret'));
     assert.match(text, /postgres:\/\/<redacted>@pg-x/);
     assert.match(text, /mongodb\+srv:\/\/<redacted>@cluster0/);
@@ -109,9 +109,9 @@ describe('logFile rotation', () => {
     const log = createRotatingLog(dir, { maxBytes: 100, keep: 3 });
     for (let i = 0; i < 20; i++) log.write(`line ${i} ${'x'.repeat(30)}`);
     const files = fs.readdirSync(dir).sort();
-    assert.deepEqual(files, ['longlinh.1.log', 'longlinh.2.log', 'longlinh.log']);
-    assert.ok(fs.statSync(path.join(dir, 'longlinh.log')).size <= 100);
-    assert.match(fs.readFileSync(path.join(dir, 'longlinh.log'), 'utf8'), /line 19/);
+    assert.deepEqual(files, ['sonhat.1.log', 'sonhat.2.log', 'sonhat.log']);
+    assert.ok(fs.statSync(path.join(dir, 'sonhat.log')).size <= 100);
+    assert.match(fs.readFileSync(path.join(dir, 'sonhat.log'), 'utf8'), /line 19/);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });

@@ -182,6 +182,18 @@ function makeDb() {
     return b;
   }
 
+  // Local dev without a PostgreSQL server: a PGlite database in `dir` (persisted to disk). Same SQL surface.
+  async function connectLocal({ dir } = {}) {
+    const { PGlite, types } = require('@electric-sql/pglite');
+    if (dir) fs.mkdirSync(path.resolve(dir), { recursive: true });
+    const instance = new PGlite(dir || undefined, { parsers: { [types.INT8]: (v) => (v === null ? null : Number(v)) } });
+    await instance.waitReady;
+    const b = pgliteBackend(instance);
+    await b.query('select 1');
+    useBackend(b);
+    return b;
+  }
+
   async function disconnectPg() {
     const b = backend;
     backend = null;
@@ -195,7 +207,7 @@ function makeDb() {
   const isConnected = () => !!backend && healthy;
 
 
-  return { q, one, tx, useBackend, poolBackend, pgliteBackend, connectPg, disconnectPg, ensureSchema, ping, isConnected, newId, isId, isUniqueViolation, UNIQUE_VIOLATION };
+  return { q, one, tx, useBackend, poolBackend, pgliteBackend, connectPg, connectLocal, disconnectPg, ensureSchema, ping, isConnected, newId, isId, isUniqueViolation, UNIQUE_VIOLATION };
 }
 
 const main = makeDb();

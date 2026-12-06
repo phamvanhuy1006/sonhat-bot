@@ -1,7 +1,7 @@
-﻿; Long Linh bot installer. Build: npm run package [-- --env <path> --out <dir>] (passes /DStageDir=... /DOutDir=... /DAppVersion=...;
+﻿; Sơ Nhất bot installer. Build: npm run package [-- --env <path> --out <dir>] (passes /DStageDir=... /DOutDir=... /DAppVersion=...;
 ; the encryption password reaches ISCC ONLY through the LL_INSTALLER_PW environment variable, never on the command line).
 ; SECURITY: the installer embeds the builder's .env (tokens, DB password). It is encrypted (Encryption=yes) with a password
-; (env INSTALLER_PASSWORD at build time, or random -> dist\INSTALLER-PASSWORD.txt). Still treat LongLinh-Setup.exe as a SECRET
+; (env INSTALLER_PASSWORD at build time, or random -> dist\INSTALLER-PASSWORD.txt). Still treat SoNhat-Setup.exe as a SECRET
 ; and send the password through a DIFFERENT channel than the file.
 #ifndef StageDir
   #define StageDir "..\dist\stage"
@@ -19,27 +19,27 @@
 
 [Setup]
 AppId={{6F1D2C58-7B1E-4C58-9E0A-1A0B6C0D4C11}
-AppName=Long Linh Bot
+AppName=Sơ Nhất Bot
 AppVersion={#AppVersion}
-AppPublisher=Long Linh
+AppPublisher=Sơ Nhất
 ; Program Files: Administrators + SYSTEM full control, Users read/execute only. Nothing under it is writable by normal users.
-DefaultDirName={autopf}\LongLinh
+DefaultDirName={autopf}\SoNhat
 ; never reuse an older install dir (e.g. a former install in the drive root): always install into Program Files
 UsePreviousAppDir=no
 DisableDirPage=yes
 DisableProgramGroupPage=yes
-DefaultGroupName=Long Linh
+DefaultGroupName=Sơ Nhất
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutDir}
-OutputBaseFilename=LongLinh-Setup
+OutputBaseFilename=SoNhat-Setup
 Compression=lzma2
 SolidCompression=yes
 Encryption=yes
 Password={#InstallerPassword}
 WizardStyle=modern
-UninstallDisplayName=Long Linh Bot
+UninstallDisplayName=Sơ Nhất Bot
 CloseApplications=no
 ; Always write a setup log (also on a plain double-click) to %TEMP%\Setup Log <date> #NNN.txt; /LOG=<file> still picks the path.
 SetupLogging=yes
@@ -54,7 +54,7 @@ Name: "power"; Description: "Giữ máy không ngủ, đóng nắp laptop vẫn 
 ; each result is checked (a failed ACL step aborts the install before the .env is copied).
 
 [Files]
-Source: "{#StageDir}\LongLinh.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageDir}\SoNhat.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\.env"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\assets\fonts\*"; DestDir: "{app}\assets\fonts"; Flags: ignoreversion recursesubdirs
 ; the PostgreSQL CA certificate (PG_CA in the .env, public): copied by build.js next to the .env
@@ -67,9 +67,9 @@ Source: "{#StageDir}\port.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\tools\dir-guard.ps1"; DestDir: "{tmp}"; Flags: dontcopy
 
 [Icons]
-Name: "{autoprograms}\Long Linh\Long Linh – Trạng thái"; Filename: "{app}\tools\status.cmd"; WorkingDir: "{app}"
-Name: "{autoprograms}\Long Linh\Long Linh – Khởi động lại"; Filename: "{app}\tools\restart.cmd"; WorkingDir: "{app}"
-Name: "{autoprograms}\Long Linh\Hướng dẫn"; Filename: "{app}\HUONG-DAN.txt"
+Name: "{autoprograms}\Sơ Nhất\Sơ Nhất – Trạng thái"; Filename: "{app}\tools\status.cmd"; WorkingDir: "{app}"
+Name: "{autoprograms}\Sơ Nhất\Sơ Nhất – Khởi động lại"; Filename: "{app}\tools\restart.cmd"; WorkingDir: "{app}"
+Name: "{autoprograms}\Sơ Nhất\Hướng dẫn"; Filename: "{app}\HUONG-DAN.txt"
 
 [UninstallDelete]
 Type: files; Name: "{app}\.env"
@@ -179,7 +179,7 @@ begin
 end;
 
 // ---- restoring the old bot when the install is aborted ----
-// Re-enables and starts the existing "LongLinh Bot" task, if there is one. Returns a sentence saying whether the bot runs.
+// Re-enables and starts the existing "SoNhat Bot" task, if there is one. Returns a sentence saying whether the bot runs.
 function RestoreBot: String;
 var
   rc: Integer;
@@ -187,7 +187,7 @@ begin
   BotStopped := False;
   rc := -1;
   Exec(PowerShellExe,
-    '-NoProfile -Command "$t = Get-ScheduledTask -TaskName ''LongLinh Bot'' -ErrorAction SilentlyContinue; if (-not $t) { exit 5 }; try { Enable-ScheduledTask -TaskName ''LongLinh Bot'' -ErrorAction Stop | Out-Null; Start-ScheduledTask -TaskName ''LongLinh Bot'' -ErrorAction Stop } catch { exit 6 }; exit 0"',
+    '-NoProfile -Command "$t = Get-ScheduledTask -TaskName ''SoNhat Bot'' -ErrorAction SilentlyContinue; if (-not $t) { exit 5 }; try { Enable-ScheduledTask -TaskName ''SoNhat Bot'' -ErrorAction Stop | Out-Null; Start-ScheduledTask -TaskName ''SoNhat Bot'' -ErrorAction Stop } catch { exit 6 }; exit 0"',
     '', SW_HIDE, ewWaitUntilTerminated, rc);
   Log('restore old bot: exit code ' + IntToStr(rc));
   if rc = 0 then
@@ -195,7 +195,7 @@ begin
   else if rc = 5 then
     Result := 'Trước đó chưa có bot nào được cài, nên bot KHÔNG chạy.'
   else
-    Result := 'KHÔNG bật lại được bot cũ: bot có thể đang TẮT. Mở "Long Linh - Khởi động lại" hoặc Task Scheduler để bật.';
+    Result := 'KHÔNG bật lại được bot cũ: bot có thể đang TẮT. Mở "Sơ Nhất - Khởi động lại" hoặc Task Scheduler để bật.';
 end;
 
 function FailInstall(const Msg: String): String;
@@ -219,12 +219,12 @@ var
   legacy: String;
   rc: Integer;
 begin
-  legacy := ExpandConstant('{sd}\LongLinh');
-  if not FileExists(legacy + '\LongLinh.exe') then Exit;
+  legacy := ExpandConstant('{sd}\SoNhat');
+  if not FileExists(legacy + '\SoNhat.exe') then Exit;
   // Stop by FULL path match (not by name), so an unrelated process is never touched. Failure is not fatal.
   rc := -1;
   Exec(PowerShellExe,
-    '-NoProfile -Command "Get-Process -Name LongLinh -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq ''' + legacy + '\LongLinh.exe'' } | Stop-Process -Force -ErrorAction SilentlyContinue; exit 0"',
+    '-NoProfile -Command "Get-Process -Name SoNhat -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq ''' + legacy + '\SoNhat.exe'' } | Stop-Process -Force -ErrorAction SilentlyContinue; exit 0"',
     '', SW_HIDE, ewWaitUntilTerminated, rc);
   Log('legacy install found at ' + legacy + '; stop by path: exit code ' + IntToStr(rc) + '; nothing is deleted');
   SuppressibleMsgBox('Có bản cài cũ ở ' + legacy + ' (đã dừng nếu đang chạy). Bộ cài KHÔNG xoá gì ở đó. Quản trị viên hãy tự xoá thủ công thư mục ' + legacy + '. Nó có thể chứa file .env cũ: hãy đổi (rotate) các khoá/mật khẩu trong đó.', mbInformation, MB_OK, IDOK);
@@ -239,11 +239,11 @@ var
 begin
   Result := '';
   appDir := ExpandConstant('{app}');
-  dataDir := ExpandConstant('{commonappdata}\LongLinh');
+  dataDir := ExpandConstant('{commonappdata}\SoNhat');
   logDir := dataDir + '\logs';
   ExtractTemporaryFile('dir-guard.ps1');
 
-  // 1. Before touching anything: %ProgramData%\LongLinh and its logs must not be a link nor owned by a stranger (a standard user
+  // 1. Before touching anything: %ProgramData%\SoNhat and its logs must not be a link nor owned by a stranger (a standard user
   //    can pre-create folders in ProgramData). Nothing has been stopped yet, so the old bot keeps running if we abort here.
   rc := GuardRc(dataDir, '-Mode Check');
   if rc <> 0 then begin Result := GuardMessage(rc, dataDir) + ' Bot cũ (nếu có) vẫn chạy như trước.'; Exit; end;
@@ -254,9 +254,9 @@ begin
   // Failures are fine here (fresh install: no task, no process).
   BotStopped := True;
   Exec(PowerShellExe,
-    '-NoProfile -Command "Disable-ScheduledTask -TaskName ''LongLinh Bot'' -ErrorAction SilentlyContinue | Out-Null; Stop-ScheduledTask -TaskName ''LongLinh Bot'' -ErrorAction SilentlyContinue; exit 0"',
+    '-NoProfile -Command "Disable-ScheduledTask -TaskName ''SoNhat Bot'' -ErrorAction SilentlyContinue | Out-Null; Stop-ScheduledTask -TaskName ''SoNhat Bot'' -ErrorAction SilentlyContinue; exit 0"',
     '', SW_HIDE, ewWaitUntilTerminated, rc);
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM LongLinh.exe', '', SW_HIDE, ewWaitUntilTerminated, rc);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM SoNhat.exe', '', SW_HIDE, ewWaitUntilTerminated, rc);
   Sleep(1500);
 
   // Install dir: no access for normal users until the .env has been locked (see CurStepChanged). New files inherit this.
@@ -269,7 +269,7 @@ begin
     Exit;
   end;
 
-  // 2. %ProgramData%\LongLinh (parent) FIRST: Administrators/SYSTEM full, LocalService + Users read (no create rights for Users),
+  // 2. %ProgramData%\SoNhat (parent) FIRST: Administrators/SYSTEM full, LocalService + Users read (no create rights for Users),
   //    owner Administrators. Only then the logs below it, so nobody can slip a link in between.
   if not ForceDirectories(dataDir) then begin
     Result := FailInstall('Không tạo được thư mục ' + dataDir + '.');
@@ -356,12 +356,12 @@ begin
     taskOk := PsFile('install-task.ps1', '-InstallDir ' + AddQuotes(ExpandConstant('{app}')) + ' -Remove -LogFile ' + AddQuotes(ExpandConstant('{tmp}\install-task-remove.log')), 'remove scheduled task');
     LogFileLines(ExpandConstant('{tmp}\install-task-remove.log'), 'install-task -Remove');
     if not taskOk then
-      SuppressibleMsgBox('Không xoá được tác vụ "LongLinh Bot" trong Task Scheduler. Hãy xoá thủ công (taskschd.msc).', mbError, MB_OK, IDOK);
-    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM LongLinh.exe', '', SW_HIDE, ewWaitUntilTerminated, rc);
+      SuppressibleMsgBox('Không xoá được tác vụ "SoNhat Bot" trong Task Scheduler. Hãy xoá thủ công (taskschd.msc).', mbError, MB_OK, IDOK);
+    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM SoNhat.exe', '', SW_HIDE, ewWaitUntilTerminated, rc);
     Sleep(1000);
   end;
   if CurUninstallStep = usPostUninstall then begin
-    dataDir := ExpandConstant('{commonappdata}\LongLinh');
+    dataDir := ExpandConstant('{commonappdata}\SoNhat');
     guard := ExpandConstant('{tmp}\dir-guard.ps1');
     // Logs are kept unless the user agrees (silent uninstall always keeps them).
     if DirExists(dataDir) and not UninstallSilent then

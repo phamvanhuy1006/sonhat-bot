@@ -1,8 +1,8 @@
 <!--
-  Windows Sandbox config for testing the LongLinh installer (never touches the host: networking is off, the folder is read-only).
-  Open this file (double-click) with "Windows Sandbox" enabled. The HostFolder below is a placeholder; the build script (option wsb, see packaging build.js) writes the real file LongLinh-test.wsb into the output dir.
+  Windows Sandbox config for testing the SoNhat installer (never touches the host: networking is off, the folder is read-only).
+  Open this file (double-click) with "Windows Sandbox" enabled. The HostFolder below is a placeholder; the build script (option wsb, see packaging build.js) writes the real file SoNhat-test.wsb into the output dir.
   Do NOT open this template directly.
-  Inside the sandbox: C:\LLTest has LongLinh-Setup.exe + INSTALLER-PASSWORD.txt (build.js writes it into the out dir unless INSTALLER_PASSWORD
+  Inside the sandbox: C:\LLTest has SoNhat-Setup.exe + INSTALLER-PASSWORD.txt (build.js writes it into the out dir unless INSTALLER_PASSWORD
   was given), built with a DUMMY .env (no Discord token, no real DB):  node packaging/build.js with options env, out and wsb (see build.js).
   build.js refuses wsb when env is the repo .env.
   Accounts: WDAGUtilityAccount = the sandbox administrator (run the installer as this one).

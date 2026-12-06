@@ -1,4 +1,4 @@
--- Long Linh: PostgreSQL schema (the bot moved here from MongoDB Atlas in October 2026).
+-- Sơ Nhất: PostgreSQL schema (the bot moved here from MongoDB Atlas in October 2026).
 --
 -- Conventions
 -- - Discord snowflakes (guild, user, channel, message ids) are text: they overflow a JS number.

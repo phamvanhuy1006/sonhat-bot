@@ -2,7 +2,7 @@
 const os = require('node:os');
 const path = require('node:path');
 
-const DEFAULT_PRIVATE = path.join(os.homedir(), 'LongLinh-mailbox-private.pem');
+const DEFAULT_PRIVATE = path.join(os.homedir(), 'SoNhat-mailbox-private.pem');
 const DEFAULT_PUBLIC = path.join(__dirname, '..', 'config', 'mailbox-public.pem');
 
 // --name value pairs.

@@ -12,7 +12,7 @@ const gameRoster = require('./gameRosterService');
 const memberStore = require('./members');
 const { plainClass } = require('./lineupStyle');
 
-const FILE_TYPE = 'longlinh-thay-doi';
+const FILE_TYPE = 'sonhat-thay-doi';
 const MAX_CHANGES = 500;
 const NOTE_MAX = 300;
 const ORDER = { link: 0, cls: 1, uid: 2, note: 3, attend: 4 };

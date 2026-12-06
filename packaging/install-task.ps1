@@ -1,4 +1,4 @@
-# Creates / replaces the "LongLinh Bot" Scheduled Task. It runs as NT AUTHORITY\LOCALSERVICE (a low-privilege service account,
+# Creates / replaces the "SoNhat Bot" Scheduled Task. It runs as NT AUTHORITY\LOCALSERVICE (a low-privilege service account,
 # not SYSTEM, RunLevel Limited), starts at boot and every 5 minutes (watchdog). Exit code 0 = ok, non-zero = failed.
 # The 5-minute repeating trigger is the real watchdog: MultipleInstances IgnoreNew makes it a no-op while the bot runs.
 # (The RestartCount settings below only help when the task fails to start; do not rely on them.)
@@ -6,10 +6,10 @@
 # rejects it on Windows 11 (0x80041318, "P99999999DT23H59M59S out of range").
 # The token is narrowed (unrestricted SID type, only SeChangeNotify + SeIncreaseWorkingSet; SeImpersonate dropped). If Task
 # Scheduler refuses that principal we fall back to the plain LOCALSERVICE principal; the one used is logged (stdout + log file).
-param([string]$InstallDir = (Join-Path $env:ProgramFiles 'LongLinh'), [switch]$Remove, [string]$LogFile)
+param([string]$InstallDir = (Join-Path $env:ProgramFiles 'SoNhat'), [switch]$Remove, [string]$LogFile)
 $ErrorActionPreference = 'Stop'
-$name = 'LongLinh Bot'
-# The log goes to -LogFile (the installer passes a file in its own {tmp}), NEVER into ProgramData\LongLinh\logs: that directory is
+$name = 'SoNhat Bot'
+# The log goes to -LogFile (the installer passes a file in its own {tmp}), NEVER into ProgramData\SoNhat\logs: that directory is
 # writable by LOCAL SERVICE and this script runs as admin, so appending there could be redirected by a planted link.
 $logFile = $LogFile
 function Say([string]$msg) {
@@ -23,7 +23,7 @@ if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) {
   Unregister-ScheduledTask -TaskName $name -Confirm:$false
 }
 if ($Remove) { exit 0 }
-$action = New-ScheduledTaskAction -Execute (Join-Path $InstallDir 'LongLinh.exe') -WorkingDirectory $InstallDir
+$action = New-ScheduledTaskAction -Execute (Join-Path $InstallDir 'SoNhat.exe') -WorkingDirectory $InstallDir
 $boot = New-ScheduledTaskTrigger -AtStartup
 $watch = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)
 $watch.Repetition.Duration = ''   # explicit: repeat indefinitely
@@ -32,7 +32,7 @@ $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoi
 
 function Register([object]$principal) {
   Register-ScheduledTask -TaskName $name -Action $action -Trigger @($boot, $watch) -Settings $settings -Principal $principal `
-    -Description 'LongLinh Discord bot (one instance only)' | Out-Null
+    -Description 'SoNhat Discord bot (one instance only)' | Out-Null
 }
 $used = 'narrowed token (Unrestricted SID, SeChangeNotify+SeIncreaseWorkingSet)'
 try {

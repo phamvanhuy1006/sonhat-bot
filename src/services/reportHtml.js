@@ -534,7 +534,7 @@ function reviewChanges() {
     h('div', { class: 'acts' }, h('button', { type: 'button', class: 'btn', onclick: () => { if (CH.size && confirm('Bỏ hết ' + CH.size + ' thay đổi?')) { apply('bỏ hết', [...CH.values()].map((c) => ({ ...c, to: c.from }))); draw(); } } }, 'Bỏ hết'), h('button', { type: 'submit', class: 'btn pri' }, 'Đóng'))));
 }
 function exportChanges() {
-  const file = { type: 'longlinh-thay-doi', v: 1, guildId: E.guildId, reportAt: E.at, exportedAt: new Date().toISOString(), changes: [...CH.values()] };
+  const file = { type: 'sonhat-thay-doi', v: 1, guildId: E.guildId, reportAt: E.at, exportedAt: new Date().toISOString(), changes: [...CH.values()] };
   const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(file, null, 1)], { type: 'application/json' })), download: 'thay-doi-' + String(D.today).replace(/\\//g, '-') + '.json' });
   document.body.append(a); a.click(); a.remove();
   exported = { at: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }), sig: sig() };

@@ -147,7 +147,7 @@ describe('files', () => {
 
   it('init() deletes events-*.jsonl older than 30 days and nothing else', () => {
     const now = new Date(2026, 9, 11, 12);
-    const keep = ['events-2026-10-11.jsonl', 'events-2026-09-11.jsonl', 'longlinh.log', 'events-notes.txt'];
+    const keep = ['events-2026-10-11.jsonl', 'events-2026-09-11.jsonl', 'sonhat.log', 'events-notes.txt'];
     const drop = ['events-2026-09-10.jsonl', 'events-2025-01-01.jsonl'];
     for (const n of [...keep, ...drop]) fs.writeFileSync(path.join(dir, n), 'x');
     const removed = cleanOld(dir, { now });

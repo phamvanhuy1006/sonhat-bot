@@ -3,7 +3,7 @@ const { appRoot, isPackaged, logDir } = require('./src/paths');
 // Packaged: the .env sits next to the executable (install dir); otherwise the usual lookup in the working directory.
 require('dotenv').config(isPackaged() ? { path: path.join(appRoot(), '.env'), quiet: true } : {});
 const eventLog = require('./src/eventLog');
-// Packaged: logs go to %ProgramData%\LongLinh\logs (installer-created, ACL'd). Plain `node app.js`: <repo>/logs. Logging problems
+// Packaged: logs go to %ProgramData%\SoNhat\logs (installer-created, ACL'd). Plain `node app.js`: <repo>/logs. Logging problems
 // must never stop the bot. Packaged, a fatal error logs and exits (the Scheduled Task restarts the bot); not packaged nothing
 // restarts it, so the fatal handlers only record the error and Node crashes exactly as it did before (see installFileLogging).
 try {
@@ -36,8 +36,10 @@ const HOST = process.env.BIND_HOST || '127.0.0.1'; // local only
 app.use('/', healthRoutes);
 
 async function selftest() {
+  // SONHAT_LOCAL_DB=<dir> runs on PGlite (no PostgreSQL server): for trying the bot out on a laptop.
+  const connectDb = () => (process.env.SONHAT_LOCAL_DB ? db.connectLocal({ dir: process.env.SONHAT_LOCAL_DB }) : db.connectPg({ max: 1 }));
   const { ok, lines } = await runSelftest({
-    connectDb: () => db.connectPg({ max: 1 }),
+    connectDb,
     disconnect: () => db.disconnectPg(),
     pingDb: () => db.ping(),
   });
@@ -67,13 +69,14 @@ async function main() {
   }
 
   let attempts = 0;
+  const localDir = process.env.SONHAT_LOCAL_DB;
   try {
     // A laptop may boot before its network is up: retry with backoff instead of exiting.
-    await connectWithRetry({ connect: () => (attempts++, db.connectPg()) });
-    console.log('PostgreSQL connected');
-    eventLog.logEvent('boot', 'db_connected', { attempts });
+    await connectWithRetry({ connect: () => (attempts++, localDir ? db.connectLocal({ dir: localDir }) : db.connectPg()) });
+    console.log(localDir ? `PGlite connected (${localDir})` : 'PostgreSQL connected');
+    eventLog.logEvent('boot', 'db_connected', { attempts, local: localDir || undefined });
   } catch (err) {
-    console.error(`Cannot connect to PostgreSQL: ${err.message}`);
+    console.error(`Cannot connect to the database: ${err.message}`);
     eventLog.logEvent('boot', 'fatal', { stage: 'db', attempts, err });
     process.exit(1);
   }

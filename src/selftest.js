@@ -1,4 +1,4 @@
-// `LongLinh.exe --selftest`: proves the install works without logging in to Discord. Checks config, canvas + fonts (native
+// `SoNhat.exe --selftest`: proves the install works without logging in to Discord. Checks config, canvas + fonts (native
 // module), and a read-only PostgreSQL ping. Returns { ok, lines }.
 const { renderRosterPngs } = require('./bot/ui/rosterImage');
 
@@ -17,6 +17,7 @@ async function runSelftest({ env = process.env, connectDb, disconnect, pingDb, r
     }
   };
   await step('config', async () => {
+    if (env.SONHAT_LOCAL_DB) return `PGlite at ${env.SONHAT_LOCAL_DB} (no PostgreSQL), DISCORD_TOKEN ${env.DISCORD_TOKEN ? 'set' : 'not set'}`;
     const missing = ['PG_URL', 'PG_CA'].filter((k) => !env[k]);
     if (missing.length) throw new Error(`missing in .env: ${missing.join(', ')}`);
     return `PG_URL + PG_CA set, DISCORD_TOKEN ${env.DISCORD_TOKEN ? 'set' : 'not set'} (never used by selftest)`;

@@ -148,7 +148,7 @@ function world({ botPosition = 10, manageRoles = true, rolePositions = {}, every
   const names = { 'r-member': 'Bang Chúng', 'r-guest': 'Khách', 'r-pending': 'Chờ duyệt', 'r-ty': 'Thiết Y' };
   const roles = new Collection();
   for (const [id, position] of Object.entries(positions)) roles.set(id, { id, name: names[id], position, managed: false });
-  roles.set('r-bot', { id: 'r-bot', name: 'LongLinh', position: botPosition, managed: true });
+  roles.set('r-bot', { id: 'r-bot', name: 'SoNhat', position: botPosition, managed: true });
   const everyone = { id: GUILD, name: '@everyone', position: 0 };
   roles.set(GUILD, everyone);
 
@@ -197,7 +197,7 @@ function world({ botPosition = 10, manageRoles = true, rolePositions = {}, every
   };
   guild.members.me = {
     id: 'bot',
-    user: { id: 'bot', username: 'longlinh', bot: true },
+    user: { id: 'bot', username: 'sonhat', bot: true },
     permissions: manageRoles ? MANAGE_ROLES : NOBODY,
     roles: { cache: new Collection([['r-bot', roles.get('r-bot')]]), highest: { position: botPosition } },
   };

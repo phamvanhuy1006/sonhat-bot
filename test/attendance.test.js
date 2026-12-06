@@ -1,5 +1,5 @@
 // Real attendance: text parser, name -> Discord resolution, comparison with the registrations, history numbers and the
-// LongLinh_ChuyenCan rows. DB reads are stubbed (no connection).
+// SoNhat_ChuyenCan rows. DB reads are stubbed (no connection).
 const { describe, it, beforeEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const gameRoster = require('../src/services/gameRosterService');

@@ -73,7 +73,7 @@ async function buildEventDocx({ event, replies = [], gameNames = new Map(), clas
     body.push(table(HEADER, rows, WIDTHS));
     body.push(para(''));
   }
-  body.push(para(run(`Xuất từ bot Long Linh lúc ${formatLocalDateTime(now)}.`, { color: '808080', size: 18 })));
+  body.push(para(run(`Xuất từ bot Sơ Nhất lúc ${formatLocalDateTime(now)}.`, { color: '808080', size: 18 })));
 
   const document = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body.join('')}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="567" w:footer="567" w:gutter="0"/></w:sectPr></w:body></w:document>`;
   const zip = new JSZip();

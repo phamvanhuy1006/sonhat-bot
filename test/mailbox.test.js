@@ -37,7 +37,7 @@ const MANAGE = new PermissionsBitField(PermissionFlagsBits.ManageGuild);
 const NOBODY = new PermissionsBitField(PermissionFlagsBits.SendMessages);
 const PASS = 'correct horse battery'; // 21 characters: keygen wants 14+
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'longlinh-mail-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sonhat-mail-'));
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 // One 2048-bit pair for the fast tests (the 3072-bit default is checked once, in the keygen tests).
@@ -779,9 +779,9 @@ describe('packaging guard', () => {
     fs.writeFileSync(path.join(dir, 'ok.txt'), 'hi');
     fs.writeFileSync(path.join(dir, 'mailbox-public.pem'), keys.publicKey);
     assert.deepEqual(build.assertNoPrivateKeys([dir]), [dir], 'a public key passes');
-    fs.writeFileSync(path.join(dir, 'sub', 'LongLinh-mailbox-private.pem'), 'x');
-    assert.throws(() => build.assertNoPrivateKeys([dir]), /private key in the build input.*LongLinh-mailbox-private\.pem/);
-    fs.rmSync(path.join(dir, 'sub', 'LongLinh-mailbox-private.pem'));
+    fs.writeFileSync(path.join(dir, 'sub', 'SoNhat-mailbox-private.pem'), 'x');
+    assert.throws(() => build.assertNoPrivateKeys([dir]), /private key in the build input.*SoNhat-mailbox-private\.pem/);
+    fs.rmSync(path.join(dir, 'sub', 'SoNhat-mailbox-private.pem'));
     fs.writeFileSync(path.join(dir, 'renamed.pem'), keys.privateKey);
     assert.throws(() => build.assertNoPrivateKeys([dir]), /renamed\.pem/);
   });
@@ -795,6 +795,6 @@ describe('packaging guard', () => {
     assert.equal(pkg.scripts['mail:keygen'], 'node scripts/mailbox-keygen.js');
     assert.equal(pkg.scripts['mail:who'], 'node scripts/mailbox-who.js');
     const ignore = fs.readFileSync(path.join(__dirname, '..', '.gitignore'), 'utf8').split(/\r?\n/);
-    assert.ok(ignore.includes('*private*.pem') && ignore.includes('LongLinh-mailbox-private.pem'));
+    assert.ok(ignore.includes('*private*.pem') && ignore.includes('SoNhat-mailbox-private.pem'));
   });
 });

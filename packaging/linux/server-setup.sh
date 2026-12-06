@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Dung may chu Ubuntu 24.04 de chay bot Long Linh (Lightsail / VPS bat ky).
+# Dung may chu Ubuntu 24.04 de chay bot Sơ Nhất (Lightsail / VPS bat ky).
 # Chay bang user thuong co quyen sudo:  bash server-setup.sh [branch]
 # Khong chua bi mat nao: .env va certs/aiven-ca.pem chep rieng sau.
 set -euo pipefail
 
 REPO="https://github.com/chison2022/longlinh.git"
 BRANCH="${1:-main}"
-APP="/opt/longlinh"
-LOGS="/var/log/longlinh"
-SERVICE_USER="longlinh"
+APP="/opt/sonhat"
+LOGS="/var/log/sonhat"
+SERVICE_USER="sonhat"
 
 say() { printf '\n== %s ==\n' "$1"; }
 
@@ -53,7 +53,7 @@ sudo -u "$SERVICE_USER" npm --prefix "$APP" ci --omit=dev
 say "Thu muc log"
 sudo mkdir -p "$LOGS"
 sudo chown "$SERVICE_USER:$SERVICE_USER" "$LOGS"
-sudo tee /etc/logrotate.d/longlinh >/dev/null <<EOF
+sudo tee /etc/logrotate.d/sonhat >/dev/null <<EOF
 $LOGS/*.log {
   daily
   rotate 14
@@ -66,9 +66,9 @@ $LOGS/*.log {
 EOF
 
 say "Dich vu systemd"
-sudo tee /etc/systemd/system/longlinh.service >/dev/null <<EOF
+sudo tee /etc/systemd/system/sonhat.service >/dev/null <<EOF
 [Unit]
-Description=Long Linh Discord bot
+Description=Sơ Nhất Discord bot
 After=network-online.target
 Wants=network-online.target
 
@@ -77,7 +77,7 @@ Type=simple
 User=$SERVICE_USER
 WorkingDirectory=$APP
 Environment=NODE_ENV=production
-Environment=LONGLINH_LOG_DIR=$LOGS
+Environment=SONHAT_LOG_DIR=$LOGS
 Environment=TZ=Asia/Ho_Chi_Minh
 ExecStart=/usr/bin/node $APP/app.js
 Restart=always
@@ -94,14 +94,14 @@ StandardError=journal
 WantedBy=multi-user.target
 EOF
 sudo systemctl daemon-reload
-sudo systemctl enable longlinh
+sudo systemctl enable sonhat
 
 cat <<'DONE'
 
 == Xong phan may chu ==
 Con lai (lam tu may Windows, xem docs/DEPLOY-LINUX.md muc 5-6):
   1. scp .env, certs/aiven-ca.pem len /tmp
-  2. sudo install -o longlinh -g longlinh -m 600 ... (3 lenh)
+  2. sudo install -o sonhat -g sonhat -m 600 ... (3 lenh)
   3. TAT bot tren may Windows
-  4. sudo systemctl start longlinh && journalctl -u longlinh -f
+  4. sudo systemctl start sonhat && journalctl -u sonhat -f
 DONE

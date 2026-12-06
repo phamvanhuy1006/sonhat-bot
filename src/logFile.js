@@ -1,5 +1,5 @@
-// Packaged (Windows service-like) runs have no console, so mirror console output into <dir>/longlinh.log and rotate it:
-// longlinh.log -> longlinh.1.log ... longlinh.9.log (10 files max, 5 MB each). Never throws.
+// Packaged (Windows service-like) runs have no console, so mirror console output into <dir>/sonhat.log and rotate it:
+// sonhat.log -> sonhat.1.log ... sonhat.9.log (10 files max, 5 MB each). Never throws.
 const fs = require('node:fs');
 const path = require('node:path');
 const util = require('node:util');
@@ -8,7 +8,7 @@ const { logEvent, redact } = require('./eventLog'); // eventLog never requires t
 const MAX_BYTES = 5 * 1024 * 1024;
 const KEEP = 10;
 
-function createRotatingLog(dir, { maxBytes = MAX_BYTES, keep = KEEP, base = 'longlinh' } = {}) {
+function createRotatingLog(dir, { maxBytes = MAX_BYTES, keep = KEEP, base = 'sonhat' } = {}) {
   fs.mkdirSync(dir, { recursive: true });
   const file = (i) => path.join(dir, i === 0 ? `${base}.log` : `${base}.${i}.log`);
   let size = fs.existsSync(file(0)) ? fs.statSync(file(0)).size : 0;

@@ -1,5 +1,5 @@
 // Structured event log: one JSON object per line in <logDir>/events-YYYY-MM-DD.jsonl (local date, Asia/Ho_Chi_Minh on the host).
-// It sits next to the human log (console -> longlinh.log), it does not replace it. Read it with `npm run logs:report`.
+// It sits next to the human log (console -> sonhat.log), it does not replace it. Read it with `npm run logs:report`.
 // Nothing here throws or awaits: a write is one small synchronous fd write (sync on purpose, so a line logged right before
 // process.exit is not lost). Off until init() is called (app.js / scripts), so tests and requires never touch the disk.
 const fs = require('node:fs');

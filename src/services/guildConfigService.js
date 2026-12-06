@@ -378,8 +378,14 @@ async function clearPanelIf(guildId, messageId) {
   return matched;
 }
 
+// Guilds the scheduler must look at: the war schedule on, or the scrim one (its own switch: a guild may run scrims only).
 async function listScheduledConfigs() {
-  const rows = await db.q(`select id, settings, created_at, updated_at from guilds where (settings->'schedule'->>'enabled')::boolean and settings->>'announceChannelId' is not null`);
+  const rows = await db.q(
+    `select id, settings, created_at, updated_at from guilds
+      where settings->>'announceChannelId' is not null
+        and ((settings->'schedule'->>'enabled')::boolean
+          or coalesce((settings->'schedule'->'scrim'->>'enabled')::boolean, false))`
+  );
   return rows.map(rowToConfig);
 }
 

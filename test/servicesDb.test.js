@@ -57,6 +57,15 @@ describe('guild settings', () => {
     assert.equal(await cfg.clearPanelIf(G, 'm'), true);
     assert.deepEqual(await cfg.listPanelConfigs(), []);
   });
+  it('listScheduledConfigs also returns a guild that only runs scrims (its own switch, not the war one)', async () => {
+    const base = cfg.defaultConfig(G);
+    // war schedule off, scrim on: the scheduler must still look at this guild
+    await cfg.updateConfig(G, { announceChannelId: 'a', schedule: { ...base.schedule, enabled: false, scrim: { ...base.schedule.scrim, enabled: true } } });
+    assert.deepEqual((await cfg.listScheduledConfigs()).map((x) => x.guildId), [G]);
+    // both off: not scheduled at all
+    await cfg.updateConfig(G, { schedule: { ...base.schedule, enabled: false, scrim: { ...base.schedule.scrim, enabled: false } } });
+    assert.deepEqual(await cfg.listScheduledConfigs(), []);
+  });
 });
 
 describe('registrations', () => {

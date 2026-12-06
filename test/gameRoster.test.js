@@ -23,7 +23,8 @@ const gameRosterHandler = require('../src/bot/interactions/gameRoster');
 const { buildPanel } = require('../src/bot/ui/panel');
 const { buildGameUploadModal } = require('../src/bot/ui/settingsModal');
 const { renderRosterPngs } = require('../src/bot/ui/rosterImage');
-const { buildGameRosterXlsx, lastSeen } = require('../src/services/rosterWorkbook');
+const { buildGameRosterCsv, lastSeen } = require('../src/services/rosterWorkbook');
+const { parseCsv } = require('../src/services/roster/csv');
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const HEADER = ['STT', 'Tên nhân vật', 'Chức vụ', 'Phái', 'Lực chiến', 'Ngày vào bang', 'Trạng thái (lúc quay)'];
@@ -227,22 +228,20 @@ describe('renderRosterPngs', () => {
   });
 });
 
-describe('buildGameRosterXlsx', () => {
-  it('writes the importable sheet and columns plus the Discord column', async () => {
-    const buf = await buildGameRosterXlsx([m('=SUM(1)', { inDiscord: true }), m('B', { className: 'Cửu Linh' })], { classes: CLASSES });
-    const members = await gameRoster.parseRosterXlsx(buf, CLASSES);
+describe('buildGameRosterCsv', () => {
+  it('writes the importable columns plus the Discord column, as plain text', async () => {
+    const buf = buildGameRosterCsv([m('=SUM(1)', { inDiscord: true }), m('B', { className: 'Cửu Linh' })]);
+    const members = await gameRoster.parseRosterFile(buf, CLASSES);
     assert.deepEqual(members.map((x) => [x.name, x.className, x.daysInGuild]), [['=SUM(1)', 'Thiết Y', 10], ['B', 'Cửu Linh', 10]]);
-    const wb = new ExcelJS.Workbook();
-    await wb.xlsx.load(buf);
-    const ws = wb.getWorksheet('Thành viên');
-    assert.equal(ws.getRow(1).getCell(7).value, 'Discord');
-    assert.equal(ws.getRow(2).getCell(7).value, '✔ Có');
-    assert.equal(ws.getRow(3).getCell(7).value, '✘ Chưa');
-    assert.equal(ws.getRow(2).getCell(2).value, '=SUM(1)', 'a plain string, not a formula');
+    const [headerRow, ...rows] = parseCsv(buf.toString('utf8'));
+    assert.equal(headerRow[6], 'Discord');
+    assert.equal(rows[0][6], '✔ Có');
+    assert.equal(rows[1][6], '✘ Chưa');
+    assert.equal(rows[0][1], '=SUM(1)', 'a plain string, not a formula');
   });
 });
 
-describe('buildGameRosterXlsx: dates instead of stale counts', () => {
+describe('buildGameRosterCsv: dates instead of stale counts', () => {
   const AT = new Date('2026-11-18T12:52:00Z'); // 19:52 Vietnam time
   it('turns the days in the guild and the last-seen text into dates, and still imports the same values', async () => {
     const list = [
@@ -251,23 +250,19 @@ describe('buildGameRosterXlsx: dates instead of stale counts', () => {
       m('C', { daysInGuild: 304, status: '1 ngày trước' }),
       m('D', { status: 'Offline' }),
     ];
-    const buf = await buildGameRosterXlsx(list, { classes: CLASSES, importedAt: AT });
-    const wb = new ExcelJS.Workbook();
-    await wb.xlsx.load(buf);
-    const ws = wb.getWorksheet('Thành viên');
-    const iso = (r, c) => ws.getRow(r).getCell(c).value.toISOString().slice(0, 16);
-    assert.equal(iso(2, 5).slice(0, 10), '2026-10-27', 'day 23 on 18/11: the join day is day 1');
-    assert.equal(iso(3, 5).slice(0, 10), '2026-11-18', '"1 ngày" = joined that day');
-    assert.equal(iso(2, 6), '2026-11-18T12:52', '19:52 - 7h = 12:52 Vietnam time');
-    assert.equal(ws.getRow(2).getCell(6).numFmt, 'dd/mm/yyyy hh:mm');
-    assert.equal(iso(3, 6), '2026-11-18T19:52');
-    assert.equal(iso(4, 6).slice(0, 10), '2026-11-17');
-    assert.equal(ws.getRow(4).getCell(6).numFmt, 'dd/mm/yyyy', 'a day-precise text has no hour');
-    assert.equal(ws.getRow(5).getCell(6).value, 'Không rõ');
-    assert.equal(ws.getRow(2).getCell(8).value, 'a#discord');
-    assert.equal(ws.getRow(1).getCell(10).value, 'Ngày vào bang (số ngày, tính đến 18/11)');
-    assert.equal(ws.getRow(1).getCell(11).value, 'Trạng thái (trong game lúc 18/11 19:52)');
-    const back = await gameRoster.parseRosterXlsx(buf, CLASSES);
+    const buf = buildGameRosterCsv(list, { importedAt: AT });
+    const [headerRow, ...rows] = parseCsv(buf.toString('utf8'));
+    const cells = rows;
+    assert.equal(cells[0][4], '27/10/2026', 'day 23 on 18/11: the join day is day 1');
+    assert.equal(cells[1][4], '18/11/2026', '"1 ngày" = joined that day');
+    assert.equal(cells[0][5], '18/11/2026 12:52', '19:52 - 7h = 12:52 Vietnam time');
+    assert.equal(cells[1][5], '18/11/2026 19:52');
+    assert.equal(cells[2][5], '17/11/2026', 'a day-precise text has no hour');
+    assert.equal(cells[3][5], 'Không rõ');
+    assert.equal(cells[0][7], 'a#discord');
+    assert.equal(headerRow[9], 'Ngày vào bang (số ngày, tính đến 18/11)');
+    assert.equal(headerRow[10], 'Trạng thái (trong game lúc 18/11 19:52)');
+    const back = await gameRoster.parseRosterFile(buf, CLASSES);
     assert.deepEqual(back.map((x) => [x.name, x.daysInGuild, x.status, x.offDays]), [
       ['A', 23, '7 giờ trước', 0],
       ['B', 1, 'Trong 1 giờ', 0],
@@ -302,16 +297,14 @@ describe('panel and upload modal', () => {
   });
 });
 
-describe('buildGameRosterXlsx: ID game', () => {
+describe('buildGameRosterCsv: ID game', () => {
   it('adds an "ID game" text column (leading zeros and 20 digits survive); empty when the character has none', async () => {
-    const buf = await buildGameRosterXlsx([m('A', { gameUid: '00123456789012345678' }), m('B')], { classes: CLASSES });
-    const wb = new ExcelJS.Workbook();
-    await wb.xlsx.load(buf);
-    const ws = wb.getWorksheet('Thành viên');
-    assert.equal(ws.getRow(1).getCell(9).value, 'ID game');
-    assert.strictEqual(ws.getRow(2).getCell(9).value, '00123456789012345678');
-    assert.ok(!ws.getRow(3).getCell(9).value);
-    assert.equal((await gameRoster.parseRosterXlsx(buf, CLASSES)).length, 2, 'still importable');
+    const buf = buildGameRosterCsv([m('A', { gameUid: '00123456789012345678' }), m('B')]);
+    const [headerRow, ...rows] = parseCsv(buf.toString('utf8'));
+    assert.equal(headerRow[8], 'ID game');
+    assert.equal(rows[0][8], '00123456789012345678');
+    assert.ok(!rows[1][8]);
+    assert.equal((await gameRoster.parseRosterFile(buf, CLASSES)).length, 2, 'still importable');
   });
 });
 
@@ -458,20 +451,21 @@ describe('adm:game handlers', () => {
     assert.equal(pngCalls, 1);
     assert.match(reply(log).content, /Kelo/);
   });
-  it('adm:gamexlsx: attaches a styled .xlsx with the Discord column', async () => {
+  it('adm:gamexlsx: attaches a .csv that imports back with the Discord column', async () => {
     const { i, log } = interaction();
     await adminHandler.handle(i, ['adm', 'gamexlsx']);
     const r = reply(log);
-    assert.equal(r.files[0].name, 'thanh-vien-game-08-10.xlsx');
-    const wb = new ExcelJS.Workbook();
-    await wb.xlsx.load(r.files[0].attachment);
-    const ws = wb.getWorksheet('Thành viên');
-    assert.equal(ws.rowCount, 4);
-    assert.equal(ws.getRow(2).getCell(7).value, '✔ Có');
-    assert.equal(ws.getRow(3).getCell(7).value, '✘ Chưa');
-    assert.ok(ws.getRow(2).getCell(8).value, 'the linked Discord name is shown');
-    assert.ok(!ws.getRow(3).getCell(8).value);
-    assert.ok(ws.getRow(2).getCell(5).value instanceof Date, 'the join date comes from the import time');
+    assert.equal(r.files[0].name, 'thanh-vien-game-08-10.csv');
+    const [headerRow, ...rows] = parseCsv(r.files[0].attachment.toString('utf8'));
+    assert.ok(headerRow[0] === 'STT' && headerRow[1] === 'Tên nhân vật' && headerRow[3] === 'Phái');
+    assert.equal(rows.length, 3);
+    assert.equal(rows[0][6], '✔ Có');
+    assert.equal(rows[1][6], '✘ Chưa');
+    assert.ok(rows[0][7], 'the linked Discord name is shown');
+    assert.ok(!rows[1][7]);
+    assert.match(rows[0][4], /^\d{2}\/\d{2}\/\d{4}$/, 'the join date comes from the import time');
+    const back = await gameRoster.parseRosterFile(r.files[0].attachment, CLASSES);
+    assert.deepEqual(back.map((x) => [x.name, x.className]), [['Kelo', 'Tố Vấn'], ['Mới Vào', 'Cửu Linh'], ['Chỉ Game', 'Thiết Y']]);
   });
   it('adm:gameup opens the modal without deferring; denied for non-admins', async () => {
     const ok = interaction();
@@ -609,10 +603,10 @@ describe('adm:game handlers', () => {
       assert.match(r.content, /Đã cập nhật danh sách: \*\*2\*\*/);
       assert.ok(r.embeds.length === 1);
     });
-    it('rejects a non-.xlsx name, an oversized file and a foreign host before fetching', async () => {
+    it('rejects a wrong extension, an oversized file and a foreign host before fetching', async () => {
       serve(Buffer.alloc(1));
       for (const [att, re] of [
-        [attachment({ name: 'a.csv' }, 10), /\.xlsx/],
+        [attachment({ name: 'a.txt' }, 10), /\.csv hoặc \.xlsx/],
         [attachment({}, gameRosterHandler.MAX_FILE_BYTES + 1), /2 MB/],
         [attachment({ url: 'https://evil.example/a.xlsx' }, 10), /từ Discord/],
         [attachment({ url: 'http://cdn.discordapp.com/a.xlsx' }, 10), /từ Discord/],

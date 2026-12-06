@@ -1,8 +1,10 @@
-// The in-game member list as an .xlsx ("Thành Viên" screen transcribed): parsing and its guards (pure, no DB).
+// The in-game member list as an .xlsx ("Thành Viên" screen transcribed) or as the .csv exported from it: parsing and its guards
+// (pure, no DB). Both carry the same header row, so the row handling below is shared.
 const ExcelJS = require('exceljs');
 const JSZip = require('jszip'); // exceljs's own zip reader (also listed in package.json)
 const { canonicalClass } = require('../registrationService');
 const { normalizeCut } = require('./names');
+const { parseCsv } = require('./csv');
 
 const SHEET = 'Thành viên';
 const MAX_ROWS = 500;
@@ -98,8 +100,46 @@ async function assertZipSane(buffer) {
   }
 }
 
-// .xlsx buffer -> members [{ name, rank, className, daysInGuild, status, offDays }] (the header "Trạng thái" also matches "Trạng thái (lúc quay)" of scripts/roster-video.js). Throws an Error with a Vietnamese message
-// when the file is not a workbook, has no sheet "Thành viên", lacks a header or has no member.
+// Header cells + the cells of every member row -> members [{ name, rank, className, daysInGuild, status, offDays }]. The same
+// columns are expected whatever the file came from (.xlsx or .csv): found by the start of their header text.
+// Throws an Error with a Vietnamese message when a column is missing or the file has no member.
+function parseRosterRows(headerRow, rows, classes = []) {
+  const cols = {};
+  const missing = [];
+  for (const [label, field] of HEADERS) {
+    let found = 0;
+    headerRow.forEach((v, i) => {
+      if (!found && cellText(v).startsWith(label)) found = i + 1; // 1-based, like an ExcelJS column index
+    });
+    if (!found) missing.push(label);
+    else if (field) cols[field] = found;
+  }
+  if (missing.length) throw new Error(`Thiếu cột: ${missing.join(', ')}.`);
+
+  const members = [];
+  rows.forEach((cells, i) => {
+    const cell = (c) => cells[c - 1];
+    const name = normalizeCut(cellText(cell(cols.name)));
+    if (!name) return;
+    const className = cellText(cell(cols.className));
+    const status = cellText(cell(cols.status));
+    members.push({
+      name,
+      rank: cellText(cell(cols.rank)),
+      className: className ? canonicalClass(className, classes) : UNKNOWN_CLASS,
+      daysInGuild: cellNumber(cell(cols.daysInGuild), 'Ngày vào bang', i + 2), // +2: the header is row 1
+      status,
+      offDays: parseOffDays(status),
+    });
+  });
+  if (!members.length) throw new Error('File không có thành viên nào.');
+  return members;
+}
+
+const tooManyRows = () => new Error(`Quá nhiều dòng (tối đa ${MAX_ROWS}).`);
+
+// .xlsx buffer -> members (same sheet and columns as the .csv). Throws with a Vietnamese message when the file is not a
+// workbook, has no sheet "Thành viên", lacks a header or has no member.
 async function parseRosterXlsx(buffer, classes = []) {
   await assertZipSane(buffer);
   const wb = new ExcelJS.Workbook();
@@ -110,38 +150,40 @@ async function parseRosterXlsx(buffer, classes = []) {
   }
   const ws = wb.getWorksheet(SHEET);
   if (!ws) throw new Error(`Không thấy sheet "${SHEET}".`);
-  const cols = {};
-  const missing = [];
-  const header = ws.getRow(1);
-  for (const [label, field] of HEADERS) {
-    let found = 0;
-    header.eachCell((cell, c) => {
-      if (!found && cellText(cell.value).startsWith(label)) found = c;
-    });
-    if (!found) missing.push(label);
-    else if (field) cols[field] = found;
-  }
-  if (missing.length) throw new Error(`Thiếu cột: ${missing.join(', ')}.`);
-  if (ws.rowCount > MAX_ROWS + 1) throw new Error(`Quá nhiều dòng (tối đa ${MAX_ROWS}).`);
-
-  const members = [];
+  if (ws.rowCount > MAX_ROWS + 1) throw tooManyRows();
+  const headerRow = [];
+  ws.getRow(1).eachCell((cell, c) => {
+    headerRow[c - 1] = cell.value;
+  });
+  const rows = [];
   for (let r = 2; r <= ws.rowCount; r++) {
     const row = ws.getRow(r);
-    const name = normalizeCut(cellText(row.getCell(cols.name).value));
-    if (!name) continue;
-    const className = cellText(row.getCell(cols.className).value);
-    const status = cellText(row.getCell(cols.status).value);
-    members.push({
-      name,
-      rank: cellText(row.getCell(cols.rank).value),
-      className: className ? canonicalClass(className, classes) : UNKNOWN_CLASS,
-      daysInGuild: cellNumber(row.getCell(cols.daysInGuild).value, 'Ngày vào bang', r),
-      status,
-      offDays: parseOffDays(status),
-    });
+    const cells = [];
+    for (let c = 1; c <= ws.columns.length; c++) cells[c - 1] = row.getCell(c).value;
+    rows.push(cells);
   }
-  if (!members.length) throw new Error('File không có thành viên nào.');
-  return members;
+  return parseRosterRows(headerRow, rows, classes);
 }
 
-module.exports = { SHEET, MAX_ROWS, parseOffDays, offDaysOf, parseRosterXlsx };
+// .csv text -> members (export of the same sheet; Google Sheets / Excel). Same columns, found by header text.
+function parseRosterCsv(text, classes = []) {
+  let rows;
+  try {
+    rows = parseCsv(text);
+  } catch (err) {
+    throw new Error(`Không đọc được file CSV: ${err.message}`);
+  }
+  if (rows.length > MAX_ROWS + 1) throw tooManyRows();
+  if (!rows.length) throw new Error('File không có thành viên nào.');
+  const [headerRow, ...body] = rows;
+  return parseRosterRows(headerRow, body, classes);
+}
+
+// A roster file, .xlsx or .csv, recognised by its content (a zip starts with "PK", the sheet of an .xlsx): the modal and the
+// script accept both without asking the extension.
+function parseRosterFile(buffer, classes = []) {
+  const isZip = buffer.length > 1 && buffer[0] === 0x50 && buffer[1] === 0x4b;
+  return isZip ? parseRosterXlsx(buffer, classes) : parseRosterCsv(buffer.toString('utf8'), classes);
+}
+
+module.exports = { SHEET, MAX_ROWS, parseOffDays, offDaysOf, parseRosterRows, parseRosterXlsx, parseRosterCsv, parseRosterFile };

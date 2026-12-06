@@ -1,5 +1,5 @@
-// Import the in-game member list (.xlsx, sheet "Thành viên") for a guild; each run updates the game characters (latest values, departures get left_at).
-//   npm run roster:import -- --guild <guildId> --file <path.xlsx> [--dry]
+// Import the in-game member list (.csv, or the older .xlsx, sheet "Thành viên") for a guild; each run updates the game characters (latest values, departures get left_at).
+//   npm run roster:import -- --guild <guildId> --file <path.csv|path.xlsx> [--dry]
 // --dry parses and prints the summary without writing. Needs PG_URL and PG_CA in .env.
 require('dotenv').config({ quiet: true });
 const fs = require('node:fs');
@@ -20,7 +20,7 @@ async function main() {
   const file = arg('file');
   const dry = process.argv.includes('--dry');
   if (!/^\d{17,20}$/.test(String(guildId)) || !file) {
-    throw new Error('usage: npm run roster:import -- --guild <guildId> --file <path.xlsx> [--dry]');
+    throw new Error('usage: npm run roster:import -- --guild <guildId> --file <path.csv|path.xlsx> [--dry]');
   }
   if (!process.env.PG_URL) throw new Error('PG_URL is missing in .env');
 
@@ -29,7 +29,7 @@ async function main() {
   try {
     if (!dry) await db.ensureSchema();
     const config = await require('../src/services/guildConfigService').getConfig(guildId);
-    const members = await gameRoster.parseRosterXlsx(fs.readFileSync(file), (config && config.classes) || defaults.classes);
+    const members = await gameRoster.parseRosterFile(fs.readFileSync(file), (config && config.classes) || defaults.classes);
     const sum = gameRoster.summarize(members);
     console.log(`${members.length} members: ${sum.byClass.map(([c, n]) => `${c} ${n}`).join(', ')}`);
     const prev = await gameRoster.latest(guildId);

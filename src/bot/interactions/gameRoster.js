@@ -5,7 +5,7 @@ const gameRoster = require('../../services/gameRosterService');
 const departure = require('../../services/departureService');
 const departNotice = require('../departNotice');
 const offNotice = require('../offNotice');
-const { buildGameRosterXlsx } = require('../../services/rosterWorkbook');
+const { buildGameRosterCsv } = require('../../services/rosterWorkbook');
 const { memberInfo, isStranger } = require('../../services/rosterService');
 const { formatLocalDateTime, discordTs } = require('../../utils/time');
 const { stylesOf, styleOf, lineupStyles } = require('../classStyle');
@@ -19,7 +19,7 @@ const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const DOWNLOAD_TIMEOUT_MS = 15000;
 const MAX_FILES = 10;
 const NAMES_SHOWN = 12;
-const NO_ROSTER = 'Chưa có danh sách thành viên game. Bấm **📤 Cập nhật danh sách** để tải file .xlsx lên (sheet "Thành viên").';
+const NO_ROSTER = 'Chưa có danh sách thành viên game. Bấm **📤 Cập nhật danh sách** để tải file .csv lên (hoặc .xlsx cũ).';
 
 // The image renderer needs the native canvas binary: loaded on first use so a broken one cannot stop the bot from starting.
 let imageLoader = () => require('../ui/rosterImage');
@@ -46,7 +46,7 @@ function setImageLoader(loader) {
 // Two rows (a row holds 5 buttons at most).
 const buttons = () => [
   new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId('adm:gamexlsx').setLabel('📥 Tải Excel').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId('adm:gamexlsx').setLabel('📥 Tải CSV').setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId('adm:gmap').setLabel('🔗 Ghép tên').setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId('adm:gren').setLabel('✏️ Đổi tên').setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId('adm:gameadd').setLabel('➕ Thêm tên game').setStyle(ButtonStyle.Secondary),
@@ -152,7 +152,7 @@ function textFallback(members) {
     out += `${row}\n`;
     shown++;
   }
-  return `\`\`\`\n${out}\`\`\`${shown < rows.length ? `… và ${rows.length - shown} người nữa (bấm 📥 Tải Excel để xem đủ).` : ''}`;
+  return `\`\`\`\n${out}\`\`\`${shown < rows.length ? `… và ${rows.length - shown} người nữa (bấm 📥 Tải CSV để xem đủ).` : ''}`;
 }
 
 async function pngFiles(data, config, styles, guild) {
@@ -208,10 +208,9 @@ async function onBack(interaction, config) {
 async function onXlsx(interaction, config) {
   const data = await load(interaction, config);
   if (!data) return interaction.editReply({ content: NO_ROSTER, components: buttons() });
-  const styles = stylesOf(interaction.guild, config);
-  const xlsx = await buildGameRosterXlsx(data.members, { classes: config.classes, styles: lineupStyles(styles), importedAt: data.roster.importedAt });
-  const day = formatLocalDateTime(new Date(data.roster.importedAt)).split(' ')[0].replace('/', '-');
-  return interaction.editReply({ content: `📥 Thành viên game — ${data.members.length} người${data.complete ? '' : `\n${MEMBERS_WARNING}`}`, files: [new AttachmentBuilder(xlsx, { name: `thanh-vien-game-${day}.xlsx` })] });
+  const csv = await buildGameRosterCsv(data.members, { importedAt: data.roster.importedAt });
+  const day = formatLocalDateTime(data.roster.importedAt).split(' ')[0].replace('/', '-');
+  return interaction.editReply({ content: `📥 Thành viên game — ${data.members.length} người${data.complete ? '' : `\n${MEMBERS_WARNING}`}`, files: [new AttachmentBuilder(csv, { name: `thanh-vien-game-${day}.csv` })] });
 }
 
 // adm:gameup (opens the upload modal)
@@ -222,7 +221,7 @@ function onUpload(interaction) {
 const CDN_HOST = /^(cdn\.discordapp\.com|media\.discordapp\.net)$/;
 
 // A file a manager uploaded in a modal, read from Discord's CDN with a size cap. ext / kind: the accepted extension and its name.
-async function download(att, { ext = /\.xlsx$/i, kind = '.xlsx', max = MAX_FILE_BYTES } = {}) {
+async function download(att, { ext = /\.(xlsx|csv)$/i, kind = '.csv hoặc .xlsx', max = MAX_FILE_BYTES } = {}) {
   if (!ext.test(att.name || '')) throw new Error(`Chỉ nhận file ${kind}.`);
   const TOO_BIG = `File quá lớn (tối đa ${max >= 1024 * 1024 ? `${Math.round(max / 1024 / 1024)} MB` : `${Math.round(max / 1024)} KB`}).`;
   if (att.size > max) throw new Error(TOO_BIG);
@@ -279,7 +278,7 @@ async function onUploadSubmit(interaction, config) {
   const att = files.first();
   let members;
   try {
-    members = await gameRoster.parseRosterXlsx(await download(att), config.classes);
+    members = await gameRoster.parseRosterFile(await download(att), config.classes);
   } catch (err) {
     logEvent('roster', 'import', { ...ixCtx(interaction), source: 'upload', ok: false, err });
     return interaction.editReply(`❌ ${err.message}`);

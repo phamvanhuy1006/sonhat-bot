@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { loadEmojiImage, clearEmojiCache } = require('../src/bot/ui/canvasKit');
 const defaults = require('../config/defaults');
 const { createCanvas } = require('@napi-rs/canvas');
-const { classCodes, slug, matchClassStyles, resolveClassStyles, invalidateClassStyles, clearClassStyles, editReplyWithEmojiFallback, lineupStyles, optionEmoji } = require('../src/bot/classStyle');
+const { classCodes, slug, matchClassStyles, styleOf, resolveClassStyles, invalidateClassStyles, clearClassStyles, editReplyWithEmojiFallback, lineupStyles, optionEmoji } = require('../src/bot/classStyle');
 const { splitClassToken } = require('../src/services/lineupStyle');
 const { classFromRoles } = require('../src/services/registrationService');
 const { parseSettings, formatSettings } = require('../src/services/guildConfigService');
@@ -13,7 +13,7 @@ const { vn, makeRegs } = require('./helpers');
 
 const CLASSES = defaults.classes;
 const emo = (name, id, animated = false) => ({ id, name, animated });
-const TEST_EMOJIS = ['huyetha', 'tovan', 'thantuong', 'toaimong', 'thiety', 'cuulinh', 'longngam'].map((n, i) => emo(n, `10${i}`));
+const TEST_EMOJIS = ['huyetha', 'tovan', 'thantuong', 'toaimong', 'thiety', 'cuulinh', 'longngam', 'huyenco'].map((n, i) => emo(n, `10${i}`));
 
 describe('slug', () => {
   it('lower-case, no diacritics, đ -> d, only [a-z0-9]', () => {
@@ -69,6 +69,12 @@ describe('matchClassStyles', () => {
     assert.equal(m.get('Phái Mới').emojiText, '•');
     assert.equal(m.get('Tố Vấn').emoji, null);
   });
+  it('Huyền Cơ (the game\'s eighth class, not in a guild\'s configured classes) still gets an icon, not a bare bullet', () => {
+    // a guild that configured only the other seven classes: Huyền Cơ is unconfigured but must not render as "•"
+    const seven = defaults.classes;
+    assert.equal(matchClassStyles([...seven, 'Huyền Cơ'], [], []).get('Huyền Cơ').emojiText, '⚙️');
+    assert.equal(styleOf(new Map(), 'Huyền Cơ').emojiText, '⚙️', 'a class only seen in old registrations also gets the icon');
+  });
   it('role colour by normalised name; colour 0 -> null; no role -> null', () => {
     const roles = [{ name: 'Huyết Hà', color: 0xff0000 }, { name: '🛡️ Thiết Y', color: 0 }, { name: 'Other', color: 5 }];
     const m = matchClassStyles(['🩸 Huyết Hà', '🛡️ Thiết Y', 'Tố Vấn'], roles, []);
@@ -79,13 +85,13 @@ describe('matchClassStyles', () => {
 });
 
 describe('initials rule (real guild emoji names)', () => {
-  const INITIALS = ['TT', 'CL', 'TY', 'LN', 'HH', 'TM', 'TV'];
+  const INITIALS = ['TT', 'CL', 'TY', 'LN', 'HH', 'TM', 'TV', 'HC'];
   const real = INITIALS.map((n, i) => emo(n, String(500 + i)));
   const noise = Array.from({ length: 26 }, (_, i) => emo(`emoji_${i + 7}`, String(600 + i)));
   noise.push(emo('emoji_11', '699')); // duplicate name
   const all = [...noise.slice(0, 10), ...real, ...noise.slice(10)];
-  const want = { 'Thiết Y': 'TY', 'Tố Vấn': 'TV', 'Huyết Hà': 'HH', 'Thần Tương': 'TT', 'Toái Mộng': 'TM', 'Cửu Linh': 'CL', 'Long Ngâm': 'LN' };
-  it('all 7 classes map to their initials emoji; emoji_N noise never matches', () => {
+  const want = { 'Thiết Y': 'TY', 'Tố Vấn': 'TV', 'Huyết Hà': 'HH', 'Thần Tương': 'TT', 'Toái Mộng': 'TM', 'Cửu Linh': 'CL', 'Long Ngâm': 'LN', 'Huyền Cơ': 'HC' };
+  it('all 8 classes map to their initials emoji; emoji_N noise never matches', () => {
     for (const list of [all, [...all].reverse()]) {
       const m = matchClassStyles(CLASSES, [], list);
       for (const [c, n] of Object.entries(want)) assert.equal(m.get(c).emoji.name, n, c);

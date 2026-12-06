@@ -154,6 +154,11 @@ function makeDb() {
          alter table attendance_entries add primary key (war_id, round, seen_name);
        end if;
      end $$`,
+    // The game has 8 classes: "Huyền Cơ" (玄机) was missing from the default list. A guild still on the old seven-class
+    // default gets it appended once (idempotent: afterwards the list no longer equals the old default, so a re-run does
+    // nothing). A guild that already trims / renames classes keeps its deliberate choice untouched.
+    `update guilds set settings = jsonb_set(settings, '{classes}', (settings->'classes') || '["Huyền Cơ"]'::jsonb)
+       where settings->'classes' = '["Thiết Y","Tố Vấn","Huyết Hà","Thần Tương","Toái Mộng","Cửu Linh","Long Ngâm"]'::jsonb`,
   ];
 
   async function ensureSchema() {

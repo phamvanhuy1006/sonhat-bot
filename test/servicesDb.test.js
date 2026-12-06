@@ -66,6 +66,16 @@ describe('guild settings', () => {
     await cfg.updateConfig(G, { schedule: { ...base.schedule, enabled: false, scrim: { ...base.schedule.scrim, enabled: false } } });
     assert.deepEqual(await cfg.listScheduledConfigs(), []);
   });
+  it('ensureSchema appends "Huyền Cơ" to a guild still on the old seven-class default, and leaves a customised list alone', async () => {
+    const OLD_SEVEN = ['Thiết Y', 'Tố Vấn', 'Huyết Hà', 'Thần Tương', 'Toái Mộng', 'Cửu Linh', 'Long Ngâm'];
+    const custom = ['Tố Vấn', 'Thiết Y'];
+    await db.q('insert into guilds (id, settings) values ($1, $2), ($3, $4)', [G, JSON.stringify({ classes: OLD_SEVEN }), 'G2', JSON.stringify({ classes: custom })]);
+    await db.ensureSchema(); // runs the idempotent migrations again
+    assert.deepEqual((await db.one('select settings->\'classes\' as c from guilds where id = $1', [G])).c, [...OLD_SEVEN, 'Huyền Cơ']);
+    assert.deepEqual((await db.one('select settings->\'classes\' as c from guilds where id = $1', ['G2'])).c, custom);
+    await db.ensureSchema(); // idempotent: the migrated list no longer equals the old default, so nothing is appended twice
+    assert.deepEqual((await db.one('select settings->\'classes\' as c from guilds where id = $1', [G])).c, [...OLD_SEVEN, 'Huyền Cơ']);
+  });
 });
 
 describe('registrations', () => {

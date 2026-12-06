@@ -33,6 +33,12 @@ gameRoster.selfLink = async (...a) => {
   link = { gameName: a[2], source: a[3] && a[3].free ? 'selfFree' : 'self' };
   return link;
 };
+// the roster spelling correction (a typed name that is a roster character under another tone spelling): tests set `adoptResult`.
+let adoptResult = null;
+gameRoster.adoptSpelling = async (guildId, typed) => {
+  calls.push(['adoptSpelling', typed]);
+  return adoptResult;
+};
 gameRoster.selfUnlink = async () => {
   calls.push(['selfUnlink']);
   if (unlinkError) throw unlinkError;
@@ -87,6 +93,7 @@ beforeEach(() => {
   calls = [];
   selfLinkError = null;
   unlinkError = null;
+  adoptResult = null;
   gnHandler.resetState();
   warHandler.resetNudges();
   autoNames = new Map();
@@ -425,14 +432,30 @@ describe('picking, typing and unlinking', () => {
   });
   it('a typed name that equals a roster name (any case / accent) is that character (source self, not free); if somebody holds it, refused', async () => {
     await submitFree('beta boss');
-    assert.deepEqual(calls[0].slice(0, 3), ['selfLink', ME, 'Beta Boss']);
-    assert.equal(calls[0][3].free, false);
+    const linked = calls.find((c) => c[0] === 'selfLink');
+    assert.deepEqual(linked.slice(0, 3), ['selfLink', ME, 'Beta Boss']);
+    assert.equal(linked[3].free, false);
     calls.length = 0;
     gnHandler.resetState();
     mappings = makeMappings([[sid(8), 'Beta Boss', 'self']]);
     const r = await submitFree('BETA boss');
     assert.deepEqual(calls, []);
     assert.match(last(r.log).content, /Đã có thành viên khác nhận tên này/);
+  });
+  it('a typed name that is a roster name differing only in tone marks adopts the member\'s spelling before linking (fixes a mis-transcribed roster name)', async () => {
+    // roster has "La Tiểu Thiên" (wrong); the member is "La Tiếu Thiên". nameKey folds the marks, so it is the same character.
+    roster.members = [g('La Tiểu Thiên'), g('Other')];
+    adoptResult = 'La Tiếu Thiên';
+    await submitFree('La Tiếu Thiên');
+    assert.deepEqual(calls[0], ['adoptSpelling', 'La Tiếu Thiên']);
+    assert.deepEqual(calls[1].slice(0, 3), ['selfLink', ME, 'La Tiếu Thiên'], 'the corrected spelling is what gets linked');
+  });
+  it('a typed roster name with no correction to make still links the roster spelling', async () => {
+    roster.members = [g('Beta Boss')];
+    adoptResult = null;
+    await submitFree('beta boss');
+    assert.deepEqual(calls[0], ['adoptSpelling', 'beta boss']);
+    assert.deepEqual(calls[1].slice(0, 3), ['selfLink', ME, 'Beta Boss']);
   });
   it('empty or over-long names are refused without saving; a collision found by the service is reported', async () => {
     for (const bad of ['   ', 'x'.repeat(33)]) {
@@ -574,8 +597,9 @@ describe('review fixes: names, messages, availability, cooldown', () => {
   it('M1 lookalike letters: a typed Latin name equal to a roster name written with Cyrillic lookalikes is that roster character (roster spelling saved)', async () => {
     roster.members = [g('Кelo'), g('Zed')]; // the first letter is Cyrillic
     await submitFree('kelo');
-    assert.deepEqual(calls[0].slice(0, 3), ['selfLink', ME, 'Кelo']);
-    assert.equal(calls[0][3].free, false);
+    const linked = calls.find((c) => c[0] === 'selfLink');
+    assert.deepEqual(linked.slice(0, 3), ['selfLink', ME, 'Кelo']);
+    assert.equal(linked[3].free, false);
     assert.equal(gameRoster.nameKey('Кelo'), gameRoster.nameKey('KELO'));
   });
 

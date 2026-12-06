@@ -113,6 +113,19 @@ describe('game name links', () => {
     assert.ok(mem.gameNameAt instanceof Date);
     assert.deepEqual((await departure.loadLinked(G)).map((l) => [l.discordId, l.gameName, l.source]), [[sid(1), 'Chi', 'admin']]);
   });
+  it('adoptSpelling: a member corrects a mis-transcribed roster name (same letters, different tone marks) in place, keeping the link', async () => {
+    // the roster transcription is wrong: "La Tiểu Thiên" — the character is "La Tiếu Thiên" (Tiểu vs Tiếu)
+    await save([m('La Tiểu Thiên', { className: 'Toái Mộng' }), m('An')], T1);
+    const row = await db.one("select id from game_characters where name = 'La Tiểu Thiên'");
+    await gr.selfLink(G, sid(1), 'La Tiểu Thiên', { displayName: 'L' });
+    assert.equal(await gr.adoptSpelling(G, 'La Tiếu Thiên'), 'La Tiếu Thiên');
+    assert.deepEqual(await db.q('select id, name, name_key, origin from game_characters where id = $1', [row.id]), [{ id: row.id, name: 'La Tiếu Thiên', name_key: 'latieuthien', origin: 'roster' }]);
+    assert.equal((await gr.getLink(G, sid(1))).characterId, row.id, 'the same row: the link is kept');
+    // nothing to change any more; a bare lower-case or ALL-CAPS spelling does not overwrite the game\'s accents
+    assert.equal(await gr.adoptSpelling(G, 'La Tiếu Thiên'), null);
+    assert.equal(await gr.adoptSpelling(G, 'la tieu thien'), null);
+    assert.equal((await db.one("select name from game_characters where id = $1", [row.id])).name, 'La Tiếu Thiên');
+  });
   it('a link to a character that left stays (the departure notice lists it) until removed', async () => {
     await gr.setMappings(G, [{ discordId: sid(1), gameName: 'Bình' }]);
     await save([m('An')], T2);

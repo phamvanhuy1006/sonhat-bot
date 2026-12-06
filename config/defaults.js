@@ -3,9 +3,13 @@
 module.exports = {
   timezoneOffsetHours: 7, // Asia/Ho_Chi_Minh, no DST
 
-  classes: ['Thiết Y', 'Tố Vấn', 'Huyết Hà', 'Thần Tương', 'Toái Mộng', 'Cửu Linh', 'Long Ngâm'],
+  // The game's eight classes. A guild may trim or rename them later via ⚙️ Cài đặt; existing guilds whose list is still the
+  // old seven get "Huyền Cơ" appended once at boot (see db/schema migrations in src/db.js).
+  classes: ['Thiết Y', 'Tố Vấn', 'Huyết Hà', 'Thần Tương', 'Toái Mộng', 'Cửu Linh', 'Long Ngâm', 'Huyền Cơ'],
 
   // Unicode icon per class (by plain name): shown only when no server emoji matches the class (see bot/classStyle.js).
+  // Keyed by the game's full class list, so a class a guild trimmed out of `classes` but a roster / old registration still
+  // mentions ("Huyền Cơ") gets an icon instead of a bare bullet.
   classFallbackEmoji: {
     'Thiết Y': '🛡️',
     'Tố Vấn': '💊',
@@ -14,6 +18,7 @@ module.exports = {
     'Toái Mộng': '🌙',
     'Cửu Linh': '🔮',
     'Long Ngâm': '🐉',
+    'Huyền Cơ': '⚙️',
   },
 
   // One Nhóm (group) = 5 PT (party) x 6 people = 30; a full guild war is 2 Nhóm = 10 PT = 60 people.

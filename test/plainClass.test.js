@@ -10,7 +10,7 @@ const { makeRegs } = require('./helpers');
 
 const OLD = '🛡️ Thiết Y';
 const NEW = 'Thiết Y';
-const INITIALS = { 'Thiết Y': 'TY', 'Tố Vấn': 'TV', 'Huyết Hà': 'HH', 'Thần Tương': 'TT', 'Toái Mộng': 'TM', 'Cửu Linh': 'CL', 'Long Ngâm': 'LN' };
+const INITIALS = { 'Thiết Y': 'TY', 'Tố Vấn': 'TV', 'Huyết Hà': 'HH', 'Thần Tương': 'TT', 'Toái Mộng': 'TM', 'Cửu Linh': 'CL', 'Long Ngâm': 'LN', 'Huyền Cơ': 'HC' };
 const base = { groupCount: '2', war: 'T7 20:00', open: '', timing: '2/3' };
 
 const coll = (arr) => Object.assign([...arr], { filter: (f) => coll(Array.prototype.filter.call(arr, f)), map: (f) => Array.prototype.map.call(arr, f) });

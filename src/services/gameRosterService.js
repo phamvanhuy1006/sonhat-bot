@@ -165,6 +165,25 @@ async function characterFor(guildId, name) {
   return row.id;
 }
 
+// A member re-typed the name of a roster character with a DIFFERENT spelling of the same letters — the roster transcription
+// was wrong ("La Tiểu Thiên" imported, but the character is "La Tiếu Thiên"). nameKey folds Vietnamese tone / vowel marks away,
+// so the two are one character and the roster's spelling used to win silently, leaving a re-entry with no effect. The member's
+// spelling is the correction: rename that still-in-guild row in place (same name_key, so its link, in-game ID, attendance and
+// history stay). Only wording that keeps the same letters AND case but differs in the marks is taken — a bare lower-case
+// "la tieu thien" or an ALL-CAPS variant must not overwrite the game's accents. The next roster import writes the game's
+// spelling again, so a corrected .csv stays the durable fix. -> the corrected name, or null when nothing changed.
+const stripMarks = (s) => String(s).normalize('NFD').replace(/\p{M}/gu, '').normalize('NFC');
+const hasMarks = (s) => /\p{M}/u.test(String(s).normalize('NFD'));
+async function adoptSpelling(guildId, typed) {
+  const name = String(typed ?? '').normalize('NFKC').trim();
+  if (!name || !hasMarks(name)) return null;
+  const row = await db.one('select id, name from game_characters where guild_id = $1 and name_key = $2 and left_at is null order by id desc limit 1', [guildId, storedKey(name)]);
+  if (!row || row.name === name || stripMarks(row.name) !== stripMarks(name)) return null;
+  await db.q('update game_characters set name = $2 where id = $1', [row.id, name]);
+  bump(guildId);
+  return name;
+}
+
 // Typed characters nobody links any more are forgotten. Their game ID goes with them on purpose (a typed row is unverified; the ID is
 // asked again at the gate / by a manager). The gate's own claim removes its row again when an approval fails.
 const forgetUnlinkedTyped = (guildId) =>
@@ -569,5 +588,5 @@ module.exports = {
   cleanGameUid, checkGameUid, uidHolder, setGameUid, claimGameUid, releaseGameUid, releaseRequestUid, findCharacter, GAME_UID_MIN, GAME_UID_MAX,
   renameChoices, renameCharacter, departedOf, TAKEN_ADMIN_MSG, TAKEN_SELF_MSG, TAKEN_AUTO_MSG, takenMessage, getLink, selfLink, selfUnlink,
   saveImport, addManualMember, latest, byId, latestMeta, latestRanks, epochOf, bump, rosterVersion, previous, loadMappings, setMappings,
-  removeMappings, matchGuild, storedKey,
+  removeMappings, matchGuild, storedKey, adoptSpelling,
 };

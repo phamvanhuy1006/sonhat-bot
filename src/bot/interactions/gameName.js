@@ -206,11 +206,21 @@ async function onFreeSubmit(interaction) {
     logEvent('gn', 'link', { ...ixCtx(interaction), source: 'selfFree', result: 'refused', reason: 'members_loading' });
     return interaction.editReply(await view(interaction, { note: LOADING, roster }));
   }
-  // a typed name that IS in the roster (other case / accents / spacing / lookalike letters) is that character, saved with the roster's spelling
+  // a typed name that IS in the roster (other case / accents / spacing / lookalike letters) is that character; its spelling is
+  // taken unless the member's own typing is a tone-mark correction of it (see adoptSpelling)
   const inRoster = roster && roster.members.find((g) => gameRoster.nameKey(g.name) === gameRoster.nameKey(cleaned.name));
   let res;
-  if (inRoster) res = avail.holderOf(inRoster) ? await refuse(interaction, inRoster.name, avail.holderOf(inRoster), 'selfFree') : await link(interaction, inRoster.name);
-  else res = await link(interaction, cleaned.name, { free: true });
+  if (inRoster) {
+    const holder = avail.holderOf(inRoster);
+    if (holder) res = await refuse(interaction, inRoster.name, holder, 'selfFree');
+    else {
+      // the member's own spelling may be the correction of a mis-transcribed roster name ("La Tiểu Thiên" -> "La Tiếu Thiên"):
+      // nameKey folds tone marks away, so a plain re-entry used to be swallowed. Adopt their spelling (same letters), then link.
+      const fixed = await gameRoster.adoptSpelling(interaction.guildId, cleaned.name);
+      if (fixed) changed(interaction);
+      res = await link(interaction, fixed || inRoster.name);
+    }
+  } else res = await link(interaction, cleaned.name, { free: true });
   return interaction.editReply(await view(interaction, resultOf(res, { roster })));
 }
 

@@ -5,7 +5,7 @@ Dành cho lúc muốn thử bot trên máy mình trước khi dựng server. Kh�
 lưu ra một thư mục trên đĩa nên dữ liệu vẫn còn sau khi tắt bot.
 
 > Không dựng server nào khác cùng lúc. Một token Discord = một process.
-> Nếu bot cũ còn ở server Lightsail, kick nó khỏi Discord server trước khi chạy bản local.
+> Bot thật đang chạy trên server AWS (xem `docs/DEPLOY-LINUX.md`): tắt nó (hoặc kick bot khỏi Discord server) trước khi chạy bản local.
 
 ---
 

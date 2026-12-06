@@ -1,7 +1,7 @@
 # Deploy bot Sơ Nhất lên Oracle Cloud Always Free
 
-Bản ghi chú để dựng bot trên gói **Always Free** của Oracle Cloud (không mất tiền sau khi hết credit như Lightsail).
-Khác với `docs/DEPLOY-LINUX.md` (server Lightsail cũ, không còn quản lý được): ở đây là máy mới, token mới, database mới.
+Bản ghi chú để dựng bot trên gói **Always Free** của Oracle Cloud (không mất tiền sau khi hết credit).
+Khác với `docs/DEPLOY-LINUX.md` (server AWS EC2 đang chạy thật): ở đây là máy mới, token mới, database mới.
 
 > Chỉ được chạy **MỘT** bot cho mỗi token. Trước khi bật bản mới, kick bot cũ khỏi server Discord
 > (Server Settings → Integrations → bot cũ → Remove). Không cần tắt server cũ: bot không còn guild nào thì vô hại.

@@ -1,64 +1,43 @@
-# Bot Sơ Nhất trên server Linux (AWS Lightsail)
+# Bot Sơ Nhất trên server Linux (AWS EC2, Singapore)
 
-**Đã cài xong và đang chạy từ 28/11/2026 16:25 (giờ VN).**
+**Đang chạy trên máy này (kiểm tra 06/12/2026).**
 
 | | |
 |---|---|
-| Instance | Lightsail `tieudao3006`, Mumbai Zone A (ap-south-1a) |
-| Máy | Ubuntu 24.04.5 LTS, 2 vCPU, 909 MB RAM + 1 GB swap, 38 GB SSD |
-| IP tĩnh | `13.205.133.179` |
-| Vào server | `ssh -i $HOME\Downloads\tieudao.pem ubuntu@13.205.133.179` |
-| Code | `/opt/sonhat`, branch `feature/game-id`, chạy bằng user `sonhat` |
+| Máy | AWS EC2 `t3.micro`, region `ap-southeast-1` (Singapore), zone `ap-southeast-1a`, on-demand |
+| Instance | `i-0553fc8d7701e6c84` · AMI `ami-0e14a774e3e391488` |
+| Hệ điều hành | Ubuntu 24.04.5 LTS, 2 vCPU, 909 MB RAM + 1 GB swap, 38 GB SSD |
+| IP tĩnh | `54.179.109.120` |
+| Vào server | `ssh -i certs/sonhat.pem ubuntu@54.179.109.120` (khoá nằm ở `certs/sonhat.pem` trong repo, đã gitignore) |
+| Code | `/opt/sonhat`, branch `main`, chạy bằng user `sonhat` |
 | Service | `sonhat.service` (systemd, `Restart=always`, `TZ=Asia/Ho_Chi_Minh`) |
+| Node | v24.23.0 |
+| Database | Aiven PostgreSQL 18.7 — `sonhat-db-huyredevil-8c87.f.aivencloud.com:26132`, ~9 MB |
 | Log | `journalctl -u sonhat` và `/var/log/sonhat/` (giữ 14 ngày) |
-| Node | v24.22.3 |
 
-Đặt ở Mumbai vì PostgreSQL trên Aiven nằm ở Bangalore. Đo ngày 28/11 (bắt tay TCP, median 6 lần):
+Đặt ở Singapore vì database Aiven và Discord gateway đều gần đây. Đo 06/12 từ chính server (bắt tay TCP, 5 lần):
 
-| Từ đâu | Tới Aiven | Tới Discord gateway |
-|---|---|---|
-| Máy Windows ở Việt Nam | 83.5 ms | 43.5 ms |
-| Lightsail Mumbai | **14.9 ms** | **2.1 ms** |
+| Tới đâu | Độ trễ |
+|---|---|
+| Aiven PostgreSQL (cổng 26132) | ~5–7 ms |
+| Discord (`discord.com:443`) | ~5–7 ms |
 
-Nhập danh sách 150 thành viên chạy khoảng 300 query nối tiếp: ở Việt Nam ~25 giây, trên server ~4,5 giây.
+Nhập danh sách 150 thành viên chạy khoảng 300 query nối tiếp: ~4,5 giây trên server.
 
 > **Repo GitHub `phamvanhuy1006/sonhat-bot` là PUBLIC.** Không bao giờ commit `.env`, `certs/`, `docs/demo/` hay bất kỳ key nào. `.gitignore` đã chặn sẵn, đừng dùng `git add -f`.
 >
-> **Chỉ được chạy MỘT bot cùng lúc.** Một token Discord = một process. Bot Windows đang tắt; đừng bật lại.
+> **Chỉ được chạy MỘT bot cùng lúc.** Một token Discord = một process. Đừng bật lại bot trên máy Windows hay laptop cũ.
 
 ---
 
 ## Việc còn phải làm
 
-### 1. Kiểm tra trên Discord (bạn làm)
+### Kiểm tra trên Discord (bạn làm)
 
 - Bảng điều khiển hiện số liệu, bấm 📌 vẽ lại được.
 - Bấm thử: 👥 Chưa đăng ký, 🎮 Thành viên game, 📊 Báo cáo (báo cáo nặng nhất).
 - Đăng ký bang chiến bằng một tài khoản thường, xem thẻ cập nhật.
 - Cổng vào: nhập tên game + 🆔 ID game thử bằng một nick phụ.
-
-### 2. Sửa kênh 🎧 Treo voice của Thiên Các
-
-Lúc khởi động bot báo:
-
-```
-voice blocked  guild=1563996837457952853  channel=1565005675870822510  "kênh không còn tồn tại"
-```
-
-Kênh voice chọn trước đây đã bị xoá. Vào ⚙️ Nâng cao → 🎧 Treo voice chọn kênh khác, hoặc tắt tính năng ở 🧩 Tính năng.
-
-### 3. Merge `feature/game-id` vào `main`
-
-Server đang chạy branch. Kiểm tra xong thì mở PR, merge, rồi chuyển server sang `main`:
-
-```bash
-cd /opt/sonhat
-sudo -u sonhat git fetch --all
-sudo -u sonhat git checkout main
-sudo -u sonhat git pull --ff-only
-sudo -u sonhat npm ci --omit=dev
-sudo systemctl restart sonhat
-```
 
 ---
 
@@ -107,11 +86,10 @@ bash /tmp/server-setup.sh main
 Rồi chép tay đúng hai file bí mật (`config/mailbox-public.pem` đã nằm trong git, không cần chép):
 
 ```powershell
-# PowerShell, máy Windows
-cd D:\claude\SoNhat
-$KEY = "$HOME\Downloads\tieudao.pem"
-scp -i $KEY .env ubuntu@<IP>:/tmp/env.new
-scp -i $KEY certs\aiven-ca.pem ubuntu@<IP>:/tmp/ca.new
+# PowerShell, máy Windows, chạy trong thư mục repo
+$KEY = "certs\sonhat.pem"
+scp -i $KEY .env ubuntu@54.179.109.120:/tmp/env.new
+scp -i $KEY certs\aiven-ca.pem ubuntu@54.179.109.120:/tmp/ca.new
 ```
 
 ```bash
@@ -136,7 +114,7 @@ journalctl -u sonhat -n 50 --no-pager
 ```
 
 - `DISCORD_TOKEN` sai hoặc thiếu → kiểm tra `.env`.
-- Không nối được database → xem IP filter của Aiven (thêm `13.205.133.179/32` nếu đang bật), và `PG_CA` có trỏ đúng file không.
+- Không nối được database → xem IP filter của Aiven (thêm `54.179.109.120/32` nếu đang bật), và `PG_CA` có trỏ đúng file không.
 - `Cannot find module` → thiếu bước `npm ci --omit=dev`.
 
 **Bot trả lời trùng, hai lần một câu**: còn một bot nữa đang chạy ở máy khác (máy Windows, hoặc cái laptop deploy hồi 11/10). Tắt nó.
@@ -145,12 +123,12 @@ journalctl -u sonhat -n 50 --no-pager
 
 **Cảnh báo `sslmode 'require' treated as alias for 'verify-full'`** trong log: vô hại, pg đang xác thực chặt hơn mức `.env` yêu cầu. Muốn hết cảnh báo thì đổi `sslmode=require` thành `sslmode=verify-full` trong `PG_URL`.
 
-**Mất SSH sau khi stop/start instance**: đã gán IP tĩnh nên không xảy ra; nếu vẫn mất thì xem lại tab Networking của instance.
+**Mất SSH sau khi stop/start instance**: IP công khai hiện tại là `54.179.109.120` (đọc từ metadata của chính máy). Nếu instance bị stop rồi start và IP đổi, kiểm tra lại IP mới (AWS Console → Instances), và nhớ thêm IP mới vào IP filter của Aiven.
 
 ---
 
 ## Những gì KHÔNG cần nữa
 
 - **Không cần key Google.** Google Sheet và Google Doc đã gỡ khỏi code ngày 28/11/2026 (commit `db01d91`). Báo cáo bây giờ là file HTML bot gửi thẳng vào Discord.
-- Không cần mở port nào trên firewall Lightsail ngoài SSH: `/health` chỉ bind `127.0.0.1`.
+- Không cần mở port nào trên firewall/security group của EC2 ngoài SSH (22): `/health` chỉ bind `127.0.0.1`.
 - Không cần nginx, Docker hay reverse proxy: bot là một process Node duy nhất, không nhận request từ ngoài.

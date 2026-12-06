@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Dung may chu Ubuntu 24.04 de chay bot Sơ Nhất (Lightsail / VPS bat ky).
+# Dung may chu Ubuntu 24.04 de chay bot Sơ Nhất (AWS EC2 / VPS bat ky).
 # Chay bang user thuong co quyen sudo:  bash server-setup.sh [branch]
 # Khong chua bi mat nao: .env va certs/aiven-ca.pem chep rieng sau.
 set -euo pipefail

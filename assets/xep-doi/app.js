@@ -15,6 +15,7 @@
   const TOTAL = layout.groups * layout.parties * layout.size;
   const DRAG_PX = 6;
   const NOTE_MAX = 80;
+  const SKILL_MAX = 40;
   const LABEL_MAX = 30;
   const MAX_CUSTOM = 10;
 
@@ -65,6 +66,7 @@
     leads: {}, // lead key -> member id
     captains: [], // member ids (one per PT)
     extra: [], // people added by hand: { id, name, cls, manual: true }
+    edits: {}, // member id -> { name?, cls? }: changes the person's own data on this machine
     removed: [], // member ids taken off the list
     customTasks: [], // { key, label }
     customLeads: [], // { key, label }
@@ -75,11 +77,37 @@
   };
   const allTasks = () => [...BUILTIN_TASKS, ...state.customTasks.map((t) => ({ ...t, emoji: '', color: hashColor(t.key) }))];
   const allLeads = () => [...BUILTIN_LEADS, ...state.customLeads.map((l) => ({ ...l, emoji: '⭐' }))];
-  const everyone = () => [...DATA.members, ...state.extra];
+  const applyEdit = (m) => {
+    const e = state.edits[m.id];
+    return e
+      ? {
+          ...m,
+          ...(e.name ? { name: e.name } : {}),
+          ...(e.cls !== undefined ? { cls: e.cls } : {}),
+          ...(e.note !== undefined ? { note: e.note } : {}),
+          ...(e.skill !== undefined ? { skill: e.skill } : {}),
+        }
+      : m;
+  };
+  const everyone = () => [...DATA.members, ...state.extra].map(applyEdit);
   const members = () => everyone().filter((m) => !state.removed.includes(m.id));
   const memberOf = (id) => everyone().find((m) => m.id === id) || null;
+  const rawPerson = (id) => [...DATA.members, ...state.extra].find((m) => m.id === id) || null;
+  // merges name/class/note/skill overrides into state.edits, dropping fields that match the original again
+  function setPersonInfo(id, values) {
+    const raw = rawPerson(id);
+    if (!raw) return;
+    const info = { ...(state.edits[id] || {}) };
+    for (const [k, v] of Object.entries(values)) {
+      const base = raw[k] == null ? '' : String(raw[k]);
+      if ((v == null ? '' : String(v)) === base) delete info[k];
+      else info[k] = v;
+    }
+    if (Object.keys(info).length) state.edits[id] = info;
+    else delete state.edits[id];
+  }
 
-  const SAVED_KEYS = ['slots', 'tasks', 'notes', 'names', 'leads', 'captains', 'extra', 'removed', 'customTasks', 'customLeads'];
+  const SAVED_KEYS = ['slots', 'tasks', 'notes', 'names', 'leads', 'captains', 'extra', 'edits', 'removed', 'customTasks', 'customLeads'];
   const snapshot = () => Object.fromEntries(SAVED_KEYS.map((k) => [k, state[k]]));
   // takes a saved object (browser or .json file), keeping only what still makes sense for this war's data
   function restore(saved) {
@@ -88,7 +116,22 @@
     state.customTasks = arr(saved.customTasks).filter((t) => t && t.key && t.label).slice(0, MAX_CUSTOM).map((t) => ({ key: String(t.key), label: clip(t.label, LABEL_MAX) }));
     state.customLeads = arr(saved.customLeads).filter((t) => t && t.key && t.label).slice(0, MAX_CUSTOM).map((t) => ({ key: String(t.key), label: clip(t.label, LABEL_MAX) }));
     state.extra = arr(saved.extra).filter((m) => m && m.id && m.name).map((m) => ({ id: String(m.id), name: clip(m.name, 40), cls: String(m.cls || ''), manual: true }));
+    state.edits = Object.fromEntries(
+      Object.entries(obj(saved.edits))
+        .map(([id, v]) => {
+          const out = {};
+          if (v && typeof v === 'object') {
+            if (v.name) out.name = clip(v.name, 40);
+            if (v.cls !== undefined) out.cls = String(v.cls);
+            if (v.note !== undefined) out.note = clip(v.note, NOTE_MAX);
+            if (v.skill !== undefined) out.skill = clip(v.skill, SKILL_MAX);
+          }
+          return [String(id), out];
+        })
+        .filter(([, v]) => Object.keys(v).length)
+    );
     const known = new Set(everyone().map((m) => m.id));
+    state.edits = Object.fromEntries(Object.entries(state.edits).filter(([id]) => known.has(id)));
     state.removed = arr(saved.removed).filter((id) => known.has(id));
     const live = new Set(members().map((m) => m.id));
     state.slots = cleanSlots(saved.slots, live);
@@ -179,10 +222,11 @@
     const t = taskOf(m);
     const mates = matesOf(m.id);
     const leads = leadsOf(m.id);
+    const skillPill = m.skill ? el('span', { class: 'pill', style: '--t:#8a6d3b', title: `Tuyệt kỹ: ${m.skill}` }, `🎯 ${m.skill}`) : null;
     const meta = inSlot
-      ? [el('span', {}, m.cls || 'Chưa rõ phái'), t ? pill(t) : el('span', { class: 'pill none' }, 'Chưa giao')]
-      : [[m.cls || 'Chưa rõ phái', m.role, m.note].filter(Boolean).join(' · ')];
-    const tips = [m.name, m.cls, m.note, mates.length ? `🔗 Tuyến Khiên với: ${mates.map((x) => x.name).join(', ')}` : '', m.manual ? 'Thêm tay' : ''].filter(Boolean).join('\n');
+      ? [el('span', {}, m.cls || 'Chưa rõ phái'), t ? pill(t) : el('span', { class: 'pill none' }, 'Chưa giao'), skillPill]
+      : [[m.cls || 'Chưa rõ phái', m.role, m.skill ? `🎯 ${m.skill}` : '', m.note].filter(Boolean).join(' · ')];
+    const tips = [m.name, m.cls, m.skill ? `Tuyệt kỹ: ${m.skill}` : '', m.note, mates.length ? `🔗 Tuyến Khiên với: ${mates.map((x) => x.name).join(', ')}` : '', m.manual ? 'Thêm tay' : ''].filter(Boolean).join('\n');
     return el(
       'div',
       {
@@ -209,7 +253,12 @@
         ),
         el('span', { class: 'meta' }, meta)
       ),
-      inSlot ? null : el('button', { class: 'x', type: 'button', title: 'Bỏ khỏi danh sách', 'aria-label': `Bỏ ${m.name} khỏi danh sách`, 'data-remove': m.id }, '✖')
+      inSlot
+        ? null
+        : [
+            el('button', { class: 'ed', type: 'button', title: 'Sửa thông tin', 'aria-label': `Sửa ${m.name}`, 'data-edit': m.id }, '✎'),
+            el('button', { class: 'x', type: 'button', title: 'Bỏ khỏi danh sách', 'aria-label': `Bỏ ${m.name} khỏi danh sách`, 'data-remove': m.id }, '✖'),
+          ]
     );
   }
 
@@ -351,16 +400,43 @@
       closeDialog();
       commit();
     };
+    const noteInput = el('input', { id: 'p-note', maxlength: String(NOTE_MAX), placeholder: 'vd: giữ trụ giữa', value: m.note || '' });
+    const skillInput = el('input', { id: 'p-skill', maxlength: String(SKILL_MAX), placeholder: 'vd: Hổ Phách', value: m.skill || '' });
+    const saveField = (key, input) => {
+      const v = clip(input.value, key === 'note' ? NOTE_MAX : SKILL_MAX);
+      input.value = v;
+      if (v === ((memberOf(id) || {})[key] || '')) return;
+      setPersonInfo(id, { [key]: v });
+      commit();
+      toast(key === 'note' ? 'Đã lưu ghi chú.' : 'Đã lưu tuyệt kỹ.');
+    };
+    for (const [key, input] of [['note', noteInput], ['skill', skillInput]]) {
+      input.addEventListener('change', () => saveField(key, input));
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          saveField(key, input);
+          input.blur();
+        }
+      });
+    }
     openDialog(
       mates.length ? el('div', { class: 'tkline' }, `🔗 Tuyến Khiên với: ${mates.map((x) => x.name).join(', ')}`) : null,
       el('h3', {}, m.name),
-      el('small', {}, [m.cls, m.note, wish ? `muốn: ${wish.label}` : '', m.manual ? 'thêm tay' : ''].filter(Boolean).join(' · ')),
+      el('small', {}, [m.cls, m.skill ? `🎯 ${m.skill}` : '', m.note, wish ? `muốn: ${wish.label}` : '', m.manual ? 'thêm tay' : ''].filter(Boolean).join(' · ')),
       el('h4', {}, 'Nhiệm vụ'),
       el(
         'div',
         { class: 'tgrid' },
         allTasks().map((t) => el('button', { type: 'button', class: current === t.key ? 'on' : '', style: `--t:${t.color}`, onclick: () => setTask(t.key) }, el('i'), `${t.emoji ? `${t.emoji} ` : ''}${t.label}`)),
         el('button', { type: 'button', class: `none${current === '' ? ' on' : ''}`, onclick: () => setTask('') }, el('i'), 'Chưa giao')
+      ),
+      el('h4', {}, 'Ghi chú & tuyệt kỹ / chiêu thức'),
+      el(
+        'div',
+        { class: 'pfields' },
+        el('label', { class: 'field', for: 'p-note' }, 'Ghi chú', noteInput),
+        el('label', { class: 'field', for: 'p-skill' }, 'Tuyệt kỹ / chiêu thức', skillInput)
       ),
       el('h4', {}, 'Chức lead (không bắt buộc)'),
       el(
@@ -374,6 +450,10 @@
         el('button', { type: 'button', onclick: () => setLead(null) }, 'Không giữ chức lead')
       ),
       row(
+        sbtn('✏ Sửa thông tin', () => {
+          closeDialog();
+          editDialog(id);
+        }),
         sbtn('✖ Bỏ khỏi danh sách', () => askRemove(id), 'dg'),
         sbtn('↔ Chuyển chỗ', () => {
           closeDialog();
@@ -425,6 +505,54 @@
         })));
       }),
       row(sbtn('Xong', closeDialog))
+    );
+  }
+
+  // edit a person's own fields (name, class). Stored as an override on this machine and in the .json lineup.
+  function editDialog(id) {
+    const raw = [...DATA.members, ...state.extra].find((m) => m.id === id);
+    if (!raw) return;
+    const cur = memberOf(id) || raw;
+    const name = el('input', { id: 'edit-name', maxlength: '40', placeholder: 'Tên trong game', value: cur.name });
+    const cls = el(
+      'select',
+      { id: 'edit-cls' },
+      el('option', { value: '' }, '— Chưa rõ phái —'),
+      Object.keys(classes).map((c) => el('option', { value: c }, c))
+    );
+    cls.value = cur.cls && classes[cur.cls] ? cur.cls : '';
+    const note = el('input', { id: 'edit-note', maxlength: String(NOTE_MAX), placeholder: 'vd: giữ trụ giữa', value: cur.note || '' });
+    const skill = el('input', { id: 'edit-skill', maxlength: String(SKILL_MAX), placeholder: 'vd: Hổ Phách', value: cur.skill || '' });
+    const err = el('p', { class: 'err' });
+    const submit = () => {
+      const n = clip(name.value, 40);
+      if (!n) {
+        err.textContent = 'Nhập tên.';
+        return name.focus();
+      }
+      if (everyone().some((m) => m.id !== id && m.name.toLowerCase() === n.toLowerCase() && !state.removed.includes(m.id))) {
+        err.textContent = 'Đã có người tên này.';
+        return name.focus();
+      }
+      setPersonInfo(id, { name: n, cls: cls.value, note: clip(note.value, NOTE_MAX), skill: clip(skill.value, SKILL_MAX) });
+      closeDialog();
+      commit();
+      toast(`Đã lưu thông tin ${n}.`);
+    };
+    name.addEventListener('keydown', (e) => e.key === 'Enter' && submit());
+    openDialog(
+      el('h3', {}, `Sửa thông tin ${cur.name}`),
+      el('small', {}, 'Tên, phái, ghi chú và tuyệt kỹ lưu trên máy này và trong file đội hình (.json).'),
+      el('label', { class: 'field', for: 'edit-name' }, 'Tên', name),
+      el('label', { class: 'field', for: 'edit-cls' }, 'Phái', cls),
+      el(
+        'div',
+        { class: 'pfields' },
+        el('label', { class: 'field', for: 'edit-note' }, 'Ghi chú', note),
+        el('label', { class: 'field', for: 'edit-skill' }, 'Tuyệt kỹ / chiêu thức', skill)
+      ),
+      err,
+      row(sbtn('Huỷ', closeDialog), sbtn('Lưu', submit, 'pr'))
     );
   }
 
@@ -537,7 +665,7 @@
   // ---------- pointer: drag, or tap ----------
   let press = null; // { id, x, y, chip, ghost, over }
   document.addEventListener('pointerdown', (e) => {
-    if (!dlg.hidden || e.target.closest('.x')) return;
+    if (!dlg.hidden || e.target.closest('.x, .ed')) return;
     const chip = e.target.closest('.person');
     if (!chip || e.button > 0) return;
     press = { id: chip.dataset.id, x: e.clientX, y: e.clientY, chip, ghost: null, over: null };
@@ -594,6 +722,8 @@
     if (!dlg.hidden) return;
     const x = e.target.closest('[data-remove]');
     if (x) return askRemove(x.dataset.remove);
+    const ed = e.target.closest('[data-edit]');
+    if (ed) return editDialog(ed.dataset.edit);
     const note = e.target.closest('[data-note]');
     if (note) return noteDialog(note.dataset.note);
     const ptName = e.target.closest('[data-name]');
@@ -713,7 +843,7 @@
           if (!m) continue;
           if (isCaptain(m.id)) captain = m;
           const t = taskOf(m);
-          names.push(`${m.name} (${[classOf(m).tag, t ? t.label : ''].filter(Boolean).join(' · ')})`);
+          names.push(`${m.name} (${[classOf(m).tag, t ? t.label : '', m.skill ? `🎯 ${m.skill}` : ''].filter(Boolean).join(' · ')})`);
         }
         if (!names.length) continue;
         const name = state.names[`${g}-${p}`];
@@ -766,6 +896,437 @@
     }
   });
 
+  // ---------- export the whole board as one PNG (canvas, no libraries) ----------
+  const IMG_SCALE = 2;
+  const EXP_W = 1680;
+  const EXP_PAD = 36;
+  const FONT_FAMILY = '"Segoe UI", Inter, system-ui, Arial, sans-serif';
+  const INK = '#1f2328', MUTED = '#6b6457', LINE = '#ddd4c2', SURFACE = '#fffdf8', PAPER = '#f7f3ea', SUNK = '#efe9dc';
+  const icons = new Map(), iconPromises = new Map();
+  function loadIcon(src) {
+    if (!src) return Promise.resolve();
+    if (iconPromises.has(src)) return iconPromises.get(src);
+    const img = new Image();
+    const p = new Promise((resolve) => {
+      img.onload = () => {
+        icons.set(src, img);
+        resolve();
+      };
+      img.onerror = resolve;
+    });
+    img.src = src;
+    if (img.complete && img.naturalWidth) icons.set(src, img);
+    iconPromises.set(src, p);
+    return p;
+  }
+  const iconOf = (src) => (src ? icons.get(src) || null : null);
+
+  const setFont = (ctx, size, weight = 400) => (ctx.font = `${weight} ${size}px ${FONT_FAMILY}`);
+  function clipText(ctx, text, max) {
+    text = String(text == null ? '' : text);
+    if (max <= 0) return '';
+    if (ctx.measureText(text).width <= max) return text;
+    let lo = 0, hi = text.length;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (ctx.measureText(`${text.slice(0, mid)}…`).width <= max) lo = mid;
+      else hi = mid - 1;
+    }
+    return `${text.slice(0, lo)}…`;
+  }
+  function rr(ctx, x, y, w, h, r) {
+    const rad = Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rad, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rad);
+    ctx.arcTo(x + w, y + h, x, y + h, rad);
+    ctx.arcTo(x, y + h, x, y, rad);
+    ctx.arcTo(x, y, x + w, y, rad);
+    ctx.closePath();
+  }
+  const hexRgb = (h) => {
+    let s = String(h || '#999').replace('#', '');
+    if (s.length === 3) s = s.split('').map((c) => c + c).join('');
+    return [parseInt(s.slice(0, 2), 16) || 0, parseInt(s.slice(2, 4), 16) || 0, parseInt(s.slice(4, 6), 16) || 0];
+  };
+  const darken = (hex, k = 0.4) => {
+    const [r, g, b] = hexRgb(hex);
+    return `rgb(${Math.round(r * (1 - k))},${Math.round(g * (1 - k))},${Math.round(b * (1 - k))})`;
+  };
+
+  // draws the whole board at 1x logical units and returns the total height
+  function drawBoard(ctx) {
+    const byId = new Map(members().map((m) => [m.id, m]));
+    const placed = placedIds();
+    const leftList = members().filter((m) => !placed.has(m.id));
+    const W = EXP_W, P = EXP_PAD, right = W - P;
+    const colGap = 10, cardPad = 14, slotH = 40, slotGap = 4;
+    let y = P;
+
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'left';
+
+    // header: title left, stats right
+    const statItems = [
+      ['Đã xếp', `${placed.size}/${TOTAL}`],
+      ['Chưa xếp', String(leftList.length)],
+      ['Chưa giao NV', String(members().filter((m) => placed.has(m.id) && !taskOf(m)).length)],
+    ];
+    const bw = 128, bh = 50, bgap = 10;
+    const statsW = statItems.length * bw + (statItems.length - 1) * bgap;
+    let sx = right - statsW;
+    for (const [label, value] of statItems) {
+      rr(ctx, sx, y, bw, bh, 10);
+      ctx.fillStyle = SURFACE;
+      ctx.fill();
+      ctx.strokeStyle = LINE;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      setFont(ctx, 11, 600);
+      ctx.fillStyle = MUTED;
+      ctx.fillText(label.toUpperCase(), sx + 12, y + 20);
+      setFont(ctx, 19, 700);
+      ctx.fillStyle = INK;
+      ctx.fillText(value, sx + 12, y + 41);
+      sx += bw + bgap;
+    }
+    const titleMax = right - statsW - P - 24;
+    setFont(ctx, 30, 700);
+    ctx.fillStyle = INK;
+    ctx.fillText(clipText(ctx, `Xếp đội · ${war.title}`, titleMax), P, y + 32);
+    setFont(ctx, 15, 400);
+    ctx.fillStyle = MUTED;
+    ctx.fillText(clipText(ctx, `${war.when} · ${members().length} người báo danh`, titleMax), P, y + 56);
+    y += Math.max(bh, 62) + 16;
+    ctx.strokeStyle = LINE;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(P, y);
+    ctx.lineTo(right, y);
+    ctx.stroke();
+    y += 14;
+
+    // leads strip
+    setFont(ctx, 14, 700);
+    ctx.fillStyle = INK;
+    ctx.fillText('Lead:', P, y + 17);
+    const startX = P + ctx.measureText('Lead:').width + 10;
+    let cx = startX, cy = y;
+    for (const l of allLeads()) {
+      const owner = byId.get(state.leads[l.key]);
+      const txt = `${l.emoji} ${l.label}: ${owner ? owner.name : 'chưa có'}`;
+      setFont(ctx, 12.5, 600);
+      const cw = ctx.measureText(txt).width + 24;
+      if (cx + cw > right && cx > startX) {
+        cx = startX;
+        cy += 32;
+      }
+      rr(ctx, cx, cy, cw, 26, 13);
+      ctx.fillStyle = SURFACE;
+      ctx.fill();
+      ctx.setLineDash(owner ? [] : [4, 3]);
+      ctx.strokeStyle = owner ? LINE : '#cbbfa8';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = owner ? INK : MUTED;
+      ctx.fillText(txt, cx + 12, cy + 17);
+      cx += cw + 8;
+    }
+    y = cy + 26 + 16;
+
+    // one PT card
+    function drawParty(x, py, w, h, g, p, note, missing) {
+      rr(ctx, x, py, w, h, 10);
+      ctx.fillStyle = PAPER;
+      ctx.fill();
+      ctx.strokeStyle = LINE;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      const pad = 8, ix = x + pad, iw = w - pad * 2;
+      let iy = py + pad;
+      setFont(ctx, 13, 700);
+      ctx.fillStyle = INK;
+      const title = `PT ${p}`;
+      ctx.fillText(title, ix, iy + 14);
+      const tx = ix + ctx.measureText(title).width;
+      const ptName = state.names[`${g}-${p}`];
+      if (ptName) {
+        setFont(ctx, 12, 500);
+        ctx.fillStyle = MUTED;
+        ctx.fillText(clipText(ctx, ` (${ptName})`, Math.max(0, iw - 52)), tx, iy + 14);
+      }
+      let filled = 0;
+      for (let s = 1; s <= layout.size; s++) if (byId.get(state.slots[`${g}-${p}-${s}`])) filled++;
+      const cnt = `${filled}/${layout.size}`;
+      setFont(ctx, 12, 500);
+      ctx.fillStyle = MUTED;
+      ctx.fillText(cnt, ix + iw - ctx.measureText(cnt).width, iy + 14);
+      iy += 20 + 6;
+      for (let s = 1; s <= layout.size; s++) {
+        drawSlot(ctx, ix, iy, iw, slotH, byId.get(state.slots[`${g}-${p}-${s}`]));
+        iy += slotH + slotGap;
+      }
+      iy -= slotGap;
+      if (note) {
+        iy += 6;
+        rr(ctx, ix, iy, iw, 24, 6);
+        ctx.fillStyle = '#fff4cf';
+        ctx.fill();
+        ctx.strokeStyle = '#ecd98f';
+        ctx.stroke();
+        setFont(ctx, 11.5, 600);
+        ctx.fillStyle = '#5a4a20';
+        ctx.fillText(clipText(ctx, `📝 ${note}`, iw - 16), ix + 8, iy + 16);
+        iy += 24;
+      }
+      if (missing.length) {
+        iy += 5;
+        const txt = `Thiếu ${missing.map((cls) => (classes[cls] ? classes[cls].tag : cls)).join(', ')}`;
+        setFont(ctx, 11, 600);
+        const tw = ctx.measureText(txt).width + 14;
+        rr(ctx, ix, iy, Math.min(iw, tw), 18, 6);
+        ctx.fillStyle = '#fdebd2';
+        ctx.fill();
+        ctx.fillStyle = '#c76a12';
+        ctx.fillText(clipText(ctx, txt, iw - 12), ix + 7, iy + 13);
+      }
+    }
+
+    // one person in a slot (or an empty slot)
+    function drawSlot(c, x, sy, w, h, m) {
+      if (!m) {
+        rr(c, x, sy, w, h, 6);
+        c.fillStyle = 'rgba(255,255,255,.55)';
+        c.fill();
+        c.setLineDash([4, 3]);
+        c.strokeStyle = '#cbbfa8';
+        c.lineWidth = 1;
+        c.stroke();
+        c.setLineDash([]);
+        setFont(c, 12, 500);
+        c.fillStyle = '#b3a78f';
+        c.textAlign = 'center';
+        c.textBaseline = 'middle';
+        c.fillText('+', x + w / 2, sy + h / 2 + 1);
+        c.textAlign = 'left';
+        c.textBaseline = 'alphabetic';
+        return;
+      }
+      const cl = classOf(m);
+      rr(c, x, sy, w, h, 6);
+      c.fillStyle = '#fff';
+      c.fill();
+      c.globalAlpha = 0.16;
+      c.fillStyle = cl.color;
+      c.fill();
+      c.globalAlpha = 1;
+      c.strokeStyle = cl.color;
+      c.globalAlpha = 0.55;
+      c.lineWidth = 1;
+      c.stroke();
+      c.globalAlpha = 1;
+      rr(c, x, sy, 4, h, 2);
+      c.fillStyle = cl.color;
+      c.fill();
+      const ir = 13, icx = x + 8 + ir, icy = sy + h / 2;
+      c.beginPath();
+      c.arc(icx, icy, ir, 0, Math.PI * 2);
+      c.fillStyle = '#2b2d31';
+      c.fill();
+      const ic = iconOf(cl.icon);
+      if (ic) c.drawImage(ic, icx - ir + 3, icy - ir + 3, (ir - 3) * 2, (ir - 3) * 2);
+      else {
+        setFont(c, 10, 700);
+        c.fillStyle = '#fff';
+        c.textAlign = 'center';
+        c.textBaseline = 'middle';
+        c.fillText(cl.tag, icx, icy);
+        c.textAlign = 'left';
+        c.textBaseline = 'alphabetic';
+      }
+      const tx = x + 8 + ir * 2 + 8;
+      const tw = x + w - 6 - tx;
+      const emojis = leadsOf(m.id).map((l) => l.emoji).join('');
+      const label = `${isCaptain(m.id) ? '⭐ ' : ''}${emojis ? `${emojis} ` : ''}${m.name}`;
+      setFont(c, 12.5, 700);
+      c.fillStyle = INK;
+      c.fillText(clipText(c, label, tw), tx, sy + 17);
+      const t = taskOf(m);
+      const meta = [cl.tag, t ? t.label : 'Chưa giao', m.skill ? `🎯 ${m.skill}` : ''].filter(Boolean).join(' · ');
+      setFont(c, 10.5, 500);
+      c.fillStyle = MUTED;
+      c.fillText(clipText(c, meta, tw), tx, sy + 31);
+    }
+
+    // groups
+    const innerW = right - P;
+    const partW = (innerW - cardPad * 2 - colGap * (layout.parties - 1)) / layout.parties;
+    const headH = 26;
+    for (let g = 1; g <= layout.groups; g++) {
+      const infos = [];
+      let maxH = 0;
+      for (let p = 1; p <= layout.parties; p++) {
+        const inPt = [];
+        for (let s = 1; s <= layout.size; s++) {
+          const m = byId.get(state.slots[`${g}-${p}-${s}`]);
+          if (m) inPt.push(m);
+        }
+        const note = state.notes[`${g}-${p}`] || '';
+        const missing = inPt.length ? layout.needs.filter((cls) => !inPt.some((m) => m.cls === cls)) : [];
+        const h = cardPad + 20 + 6 + layout.size * slotH + (layout.size - 1) * slotGap + (note ? 30 : 0) + (missing.length ? 23 : 0) + cardPad;
+        infos.push({ note, missing, h });
+        maxH = Math.max(maxH, h);
+      }
+      const cardH = cardPad + headH + 12 + maxH + cardPad;
+      rr(ctx, P, y, innerW, cardH, 14);
+      ctx.fillStyle = SURFACE;
+      ctx.fill();
+      ctx.strokeStyle = LINE;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      let groupCount = 0;
+      for (let p = 1; p <= layout.parties; p++) for (let s = 1; s <= layout.size; s++) if (state.slots[`${g}-${p}-${s}`]) groupCount++;
+      const hx = P + cardPad, hy = y + cardPad;
+      setFont(ctx, 17, 700);
+      ctx.fillStyle = INK;
+      const groupTitle = `Nhóm ${g}`;
+      ctx.fillText(groupTitle, hx, hy + 18);
+      const groupTitleW = ctx.measureText(groupTitle).width;
+      const countTxt = `${groupCount}/${layout.parties * layout.size}`;
+      setFont(ctx, 12.5, 500);
+      ctx.fillStyle = MUTED;
+      const countW = ctx.measureText(countTxt).width;
+      ctx.fillText(countTxt, P + innerW - cardPad - countW, hy + 18);
+      const barX = hx + groupTitleW + 12;
+      const barW = Math.max(20, P + innerW - cardPad - countW - 12 - barX);
+      rr(ctx, barX, hy + 10, barW, 6, 3);
+      ctx.fillStyle = SUNK;
+      ctx.fill();
+      if (groupCount) {
+        rr(ctx, barX, hy + 10, Math.max(6, (barW * groupCount) / (layout.parties * layout.size)), 6, 3);
+        ctx.fillStyle = INK;
+        ctx.fill();
+      }
+      for (let p = 1; p <= layout.parties; p++) {
+        const px = P + cardPad + (p - 1) * (partW + colGap);
+        drawParty(px, y + cardPad + headH + 12, partW, maxH, g, p, infos[p - 1].note, infos[p - 1].missing);
+      }
+      y += cardH + 16;
+    }
+
+    // reserve pool
+    const poolPad = 14, poolHeadH = 26, itemH = 32, pgap = 8, cols = layout.parties;
+    const itemW = (innerW - poolPad * 2 - pgap * (cols - 1)) / cols;
+    const rowsN = Math.max(1, Math.ceil(leftList.length / cols));
+    const poolH = poolPad + poolHeadH + 12 + rowsN * itemH + (rowsN - 1) * pgap + poolPad;
+    rr(ctx, P, y, innerW, poolH, 14);
+    ctx.fillStyle = SURFACE;
+    ctx.fill();
+    ctx.strokeStyle = LINE;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    setFont(ctx, 17, 700);
+    ctx.fillStyle = INK;
+    ctx.fillText('Chưa xếp', P + poolPad, y + poolPad + 18);
+    const poolTitleW = ctx.measureText('Chưa xếp').width;
+    const badge = String(leftList.length);
+    setFont(ctx, 12, 700);
+    const bW = Math.max(20, ctx.measureText(badge).width + 12);
+    rr(ctx, P + poolPad + poolTitleW + 8, y + poolPad + 3, bW, 20, 10);
+    ctx.fillStyle = INK;
+    ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(badge, P + poolPad + poolTitleW + 8 + bW / 2, y + poolPad + 13);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    if (!leftList.length) {
+      setFont(ctx, 13, 500);
+      ctx.fillStyle = MUTED;
+      ctx.fillText('Đã xếp hết mọi người.', P + poolPad, y + poolPad + poolHeadH + 30);
+    }
+    leftList.forEach((m, i) => {
+      const r = Math.floor(i / cols), cc = i % cols;
+      const ix = P + poolPad + cc * (itemW + pgap);
+      const iy = y + poolPad + poolHeadH + 12 + r * (itemH + pgap);
+      const cl = classOf(m);
+      rr(ctx, ix, iy, itemW, itemH, 6);
+      ctx.fillStyle = '#fff';
+      ctx.fill();
+      ctx.globalAlpha = 0.14;
+      ctx.fillStyle = cl.color;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = LINE;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      const ir = 11, icx = ix + 7 + ir, icy = iy + itemH / 2;
+      ctx.beginPath();
+      ctx.arc(icx, icy, ir, 0, Math.PI * 2);
+      ctx.fillStyle = '#2b2d31';
+      ctx.fill();
+      const ic = iconOf(cl.icon);
+      if (ic) ctx.drawImage(ic, icx - ir + 2.5, icy - ir + 2.5, (ir - 2.5) * 2, (ir - 2.5) * 2);
+      else {
+        setFont(ctx, 9, 700);
+        ctx.fillStyle = '#fff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(cl.tag, icx, icy);
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+      }
+      setFont(ctx, 10, 700);
+      const tagW = ctx.measureText(cl.tag).width;
+      const tx = ix + 7 + ir * 2 + 7;
+      setFont(ctx, 12, 700);
+      ctx.fillStyle = INK;
+      ctx.fillText(clipText(ctx, m.name, ix + itemW - 8 - tagW - 8 - tx), tx, iy + 20);
+      setFont(ctx, 10, 700);
+      ctx.fillStyle = darken(cl.color, 0.45);
+      ctx.fillText(cl.tag, ix + itemW - 8 - tagW, iy + 20);
+    });
+    y += poolH;
+
+    return y + EXP_PAD;
+  }
+
+  async function exportImage() {
+    const btn = $('btn-image');
+    if (btn.disabled) return;
+    const oldLabel = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'Đang tạo ảnh…';
+    try {
+      await Promise.all(Object.values(classes).map((c) => loadIcon(c.icon)));
+      const probe = document.createElement('canvas').getContext('2d');
+      const H = Math.ceil(drawBoard(probe));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(EXP_W * IMG_SCALE);
+      canvas.height = Math.round(H * IMG_SCALE);
+      const ctx = canvas.getContext('2d');
+      ctx.scale(IMG_SCALE, IMG_SCALE);
+      ctx.fillStyle = PAPER;
+      ctx.fillRect(0, 0, EXP_W, H);
+      drawBoard(ctx);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+      if (!blob) throw new Error('no blob');
+      const a = el('a', { href: URL.createObjectURL(blob), download: `doi-hinh-${war.id.slice(-6)}.png` });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      toast('Đã xuất ảnh đội hình (PNG).');
+    } catch {
+      toast('Không tạo được ảnh.');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = oldLabel;
+    }
+  }
+
   // ---------- menu ----------
   const menu = $('menu');
   const more = $('btn-more');
@@ -809,6 +1370,7 @@
     }
   });
   $('btn-copy').addEventListener('click', copyText);
+  $('btn-image').addEventListener('click', exportImage);
 
   // ---------- start ----------
   document.title = `Xếp đội · ${war.title}`;

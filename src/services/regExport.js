@@ -29,9 +29,10 @@ function whenOf(date) {
 // war: { _id, title, startAt }; joiners: joiners.listJoiners(); classes: [{ name, tag, color, icon }] in the guild's order
 // (color '#rrggbb' or null, icon a data: URL or null); layout: teamService.layoutOf(); needs: classes every party should have;
 // linkGroups: [[discord id]] of the Tuyến Khiên groups among the joiners (joiners.linkGroupsOf).
+// preset: a lineup the file carries (the board's snapshot shape), used until the manager changes something.
 // -> the window.XEP_DOI_DATA object. Joiners keep their sign-up order; a class the guild no longer lists still gets an entry (grey).
 // Each member: { id, name, cls, role (the role's label, '' for "any"), wish? (the role key: the board's default task), note? }.
-function buildExportData({ war, joiners, classes = [], layout, needs = [], linkGroups = [] }) {
+function buildExportData({ war, joiners, classes = [], layout, needs = [], linkGroups = [], preset = null }) {
   const byName = new Map();
   for (const c of classes) byName.set(c.name, { tag: c.tag || c.name.slice(0, 2).toUpperCase(), color: c.color || '#999999', icon: c.icon || null });
   // id = the Discord id: stable across downloads, so a lineup saved in the browser still matches after someone joins or leaves
@@ -50,13 +51,15 @@ function buildExportData({ war, joiners, classes = [], layout, needs = [], linkG
   for (const [name, c] of byName) if (used.has(name)) out[name] = c; // only the classes someone plays: smaller file, shorter filter row
   const ids = new Set(members.map((m) => m.id));
   const groups = (linkGroups || []).map((g) => g.map(String).filter((id) => ids.has(id))).filter((g) => g.length >= 2);
-  return {
+  const data = {
     war: { id: String(war._id), title: war.title, when: whenOf(war.startAt) },
     layout: { groups: layout.groupCount, parties: layout.partiesPerGroup, size: layout.partySize, needs },
     classes: out,
     members,
     linkGroups: groups,
   };
+  if (preset) data.preset = preset; // the board restores it when the browser has nothing saved for this war
+  return data;
 }
 
 // JSON safe inside <script>: no "</script>", no "<!--", no line separators that old parsers choke on.

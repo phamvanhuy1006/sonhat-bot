@@ -22,14 +22,18 @@ const button = (id, label, style = ButtonStyle.Secondary, disabled = false) =>
   new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style).setDisabled(disabled);
 
 // The admin dashboard: ONE live Components V2 message (refreshed by bot/refresher.js).
-// `event` = the current war event or null; `stats` = eventStats() of it; `game` = { count, at } of the last in-game roster import;
+// `cards` = [{ event, stats }] of the open events (a scrim and a war may both be open), scrim first: it closes earlier in the
+// week. A card that has no event says so in its own block, so a missing scrim is not mistaken for a missing war.
+// `game` = { count, at } of the last in-game roster import;
 // `roleEmpty` = the member role is set but nobody holds it (the member cache is complete): the "⏳ chưa đăng ký" count is left out and this is said instead.
 // `headcount` = { official, apprentice } of the latest game roster (null without a roster: no quân số line); `rosterTarget` = the wanted number of official members.
-// The customIds are the same as the first (embed) dashboard had, so an old dashboard keeps working until it is redrawn.
-function buildPanel({ event = null, stats = null, game = null, roleEmpty = false, headcount = null, rosterTarget, config = null } = {}) {
+// The ids of the buttons carry the event id (`adm:lock:<eid>`): with two events open, "chốt" must not act on the other one. The
+// no-id spellings still answer (an old dashboard, drawn before this change), picking the current event as they used to.
+function eventBlock({ event = null, stats = null }, kind) {
+  const scrim = kind === 'scrim';
   const lines = [];
   if (event && stats) {
-    lines.push(`⚔️ **${truncate(event.title, 150)}** · ${STATUS_LABELS[event.status] || event.status}`);
+    lines.push(`${scrim ? '🟣' : '⚔️'} **${truncate(event.title, 150)}** · ${STATUS_LABELS[event.status] || event.status}`);
     if (event.status === 'open') {
       const deadline = new Date(event.deadlineAt);
       lines.push(`⏰ Chốt ${discordTs(deadline, 't')} ${discordTs(deadline, 'd')} (${discordTs(deadline, 'R')})`);
@@ -39,12 +43,40 @@ function buildPanel({ event = null, stats = null, game = null, roleEmpty = false
     );
     lines.push(...stats.missing.map(missingLine));
   } else {
-    lines.push('⚔️ Chưa có bang chiến tuần này');
+    lines.push(scrim ? '🟣 Chưa có scrim tuần này' : '⚔️ Chưa có bang chiến tuần này');
   }
   const has = Boolean(event);
   const locked = has && event.status === 'locked';
   const canLock = has && (event.status === 'open' || event.status === 'locked');
   const canPublish = has && event.status !== 'done';
+  const eid = has ? `:${event._id}` : '';
+  // A block without an event still shows its buttons (disabled), and two blocks must not share a custom id: no event, the id
+  // says so plainly (`adm:lock:none-<kind>`, `tm:pub:none`). Handlers only read the third field as an event id, and refuse
+  // anything that is not one, so those fall back to the current event like the old ids did.
+  const suffix = eid || `:none-${kind}`;
+  return { lines, locked, canLock, canPublish, has, eid, suffix, scrim };
+}
+
+function buildPanel({ cards, event = null, stats = null, game = null, roleEmpty = false, headcount = null, rosterTarget, config = null } = {}) {
+  // `cards` is the current shape; a lone { event, stats } is the single-event shape (and the no-event case), kept so callers
+  // and older tests keep working. Without either, both blocks are drawn empty.
+  const list = cards || (event || stats ? [{ kind: 'war', event, stats }] : [{ kind: 'scrim', event: null, stats: null }, { kind: 'war', event: null, stats: null }]);
+  const blocks = list.map((c) => ({ ...eventBlock(c, c.kind), kind: c.kind }));
+  const rows = blocks.map((b) => {
+    if (b.scrim) {
+      return new ActionRowBuilder().addComponents(
+        button('adm:scrimModal', b.has ? '🟣 Tạo scrim tuần sau' : '🟣 Tạo scrim', ButtonStyle.Primary),
+        b.locked ? button(`adm:lock${b.suffix}`, '🟢 Mở lại', ButtonStyle.Success) : button(`adm:lock${b.suffix}`, '🔒 Chốt', ButtonStyle.Secondary, !b.canLock),
+        button(`adm:regexp${b.suffix}`, '📋 Dữ liệu scrim', ButtonStyle.Secondary, !b.has)
+      );
+    }
+    return new ActionRowBuilder().addComponents(
+      button('adm:create', '⚔️ Tạo bang chiến', ButtonStyle.Primary),
+      b.locked ? button(`adm:lock${b.suffix}`, '🟢 Mở lại', ButtonStyle.Success) : button(`adm:lock${b.suffix}`, '🔒 Chốt', ButtonStyle.Secondary, !b.canLock),
+      button(`tm:pub${b.eid || ':none'}`, '📢 Công bố', ButtonStyle.Primary, !b.canPublish),
+      button(`adm:regexp${b.suffix}`, '📋 Dữ liệu đăng ký', ButtonStyle.Secondary, !b.has)
+    );
+  });
   const member = ['👥 **Thành viên**'];
   if (roleEmpty) member.push('⚠️ Role thành viên chưa có ai');
   if (game) member.push(`🎮 Game: ${game.count} người · cập nhật ${discordTs(new Date(game.at), 'R')}`);
@@ -52,15 +84,9 @@ function buildPanel({ event = null, stats = null, game = null, roleEmpty = false
 
   const container = new ContainerBuilder()
     .setAccentColor(PANEL_COLOR)
-    .addTextDisplayComponents(textDisplay('### 🏯 Bảng điều khiển'), textDisplay(lines.join('\n')))
-    .addActionRowComponents(
-      new ActionRowBuilder().addComponents(
-        button('adm:create', '⚔️ Tạo bang chiến', ButtonStyle.Primary),
-        locked ? button('adm:lock', '🟢 Mở lại', ButtonStyle.Success) : button('adm:lock', '🔒 Chốt', ButtonStyle.Secondary, !canLock),
-        button(has ? `tm:pub:${event._id}` : 'tm:pub', '📢 Công bố', ButtonStyle.Primary, !canPublish),
-        button('adm:regexp', '📋 Dữ liệu đăng ký', ButtonStyle.Secondary, !has)
-      )
-    )
+    .addTextDisplayComponents(textDisplay('### 🏯 Bảng điều khiển'), textDisplay(blocks.map((b) => b.lines.join('\n')).join('\n\n')));
+  for (const row of rows) container.addActionRowComponents(row);
+  container
     .addSeparatorComponents(separator())
     .addTextDisplayComponents(textDisplay(member.join('\n')))
     .addActionRowComponents(

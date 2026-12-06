@@ -84,9 +84,10 @@ async function classesOf(guild, config, fetchFn = globalThis.fetch) {
   return rows.map((r) => ({ name: r.name, tag: r.tag, icon: r.icon, color: palette.has(r.name) ? palette.get(r.name).fill : r.fallback }));
 }
 
-async function onExport(interaction, config, { fetchFn = globalThis.fetch, now = new Date() } = {}) {
-  const event = await warService.getCurrentEvent(interaction.guildId);
-  if (!event) return interaction.editReply(TEXTS.noEvent);
+// `eventId` = the event the button belongs to (a scrim and a war can both be open); without it (an old dashboard) the current one.
+async function onExport(interaction, config, { fetchFn = globalThis.fetch, now = new Date(), eventId = null } = {}) {
+  const event = eventId ? await warService.getEvent(eventId) : await warService.getCurrentEvent(interaction.guildId);
+  if (!event || event.guildId !== interaction.guildId) return interaction.editReply(TEXTS.noEvent);
   const joiners = await joinerList.listJoiners(event._id);
   if (!joiners.length) return interaction.editReply(TEXTS.nobody);
   try {

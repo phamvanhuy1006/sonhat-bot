@@ -159,7 +159,9 @@ function findUnposted(events) {
 async function autoCreate(client, now) {
   await retryPendingSaves();
   const configs = await listScheduledConfigs();
-  async function post(config, event, at, verb, result) {
+  // Per cycle kind, so a scrim that fails to post never blocks the war (and the other way round).
+  const backoffKey = (config, kind) => `${config.guildId}:${kind}`;
+  async function post(config, kind, event, at, verb, result) {
     let posted;
     try {
       if (event.postAttemptAt) {
@@ -168,46 +170,54 @@ async function autoCreate(client, now) {
       posted = await postWarMessage(client, config, event);
       if (!posted) return; // another tick/process holds the claim
     } catch (err) {
-      postBackoff.set(config.guildId, new Date(at.getTime() + POST_BACKOFF_MS));
-      logEvent('sched', 'create', { result: 'skipped', reason: 'post_failed', why: postFailureReason(err), backoffMin: POST_BACKOFF_MS / 60000, eid: String(event._id), guild: config.guildId, err });
-      console.error(`[scheduler] guild ${config.guildId}: cannot post the war message (${postFailureReason(err)}); retrying in 30 minutes`);
+      postBackoff.set(backoffKey(config, kind), new Date(at.getTime() + POST_BACKOFF_MS));
+      logEvent('sched', 'create', { kind, result: 'skipped', reason: 'post_failed', why: postFailureReason(err), backoffMin: POST_BACKOFF_MS / 60000, eid: String(event._id), guild: config.guildId, err });
+      console.error(`[scheduler] guild ${config.guildId}: cannot post the ${kind} message (${postFailureReason(err)}); retrying in 30 minutes`);
       return;
     }
     console.log(`[scheduler] ${verb} "${event.title}" in guild ${config.guildId}`);
-    logEvent('sched', 'create', { result, eid: String(event._id), guild: config.guildId, idSaved: posted.saved !== false });
+    logEvent('sched', 'create', { kind, result, eid: String(event._id), guild: config.guildId, idSaved: posted.saved !== false });
     schedulePanelRefresh(client, config.guildId); // the dashboard shows the new event
     await openPing.sendOpenPing(client, config, posted).catch((err) => console.error('[scheduler] open ping:', err && err.message)); // never affects the war post
   }
-  await each('create', configs, async (config) => {
-    const until = postBackoff.get(config.guildId);
-    if (until && now < until) return;
-    const cycle = warService.computeCycle(config.schedule, now);
-    const events = await warService.listActiveEvents(config.guildId);
+
+  // One cycle (war or scrim): post a message that was never sent, else create the event when its window is open.
+  async function autoCreateOne(config, kind, cycle, title, remindAt, windowMs) {
+    const sameKind = (e) => warService.kindOf(e) === kind;
+    const events = (await warService.listActiveEvents(config.guildId)).filter(sameKind);
     const unposted = findUnposted(events);
-    if (unposted) {
-      await post(config, unposted, now, 'posted the missing war message of', 'posted_missing');
-      return;
-    }
+    if (unposted) return post(config, kind, unposted, now, 'posted the missing war message of', 'posted_missing');
     if (!warService.shouldAutoCreate(cycle, now, events)) return;
-    if (await warService.findEventByStart(config.guildId, cycle.warStart)) return; // same check as the admin path, incl. a finished (done) war
+    if (await warService.findEventByStart(config.guildId, cycle.warStart, windowMs)) return; // same check as the admin path, incl. a finished (done) war
     let event;
     try {
-      event = await warService.createEvent({
-        guildId: config.guildId,
-        title: warService.buildTitle(cycle.warStart, config.schedule),
-        startAt: cycle.warStart,
-        deadlineAt: cycle.deadline,
-        remindAt: warService.remindAtFor(cycle.deadline, config.schedule.remindBeforeHours, now),
-        auto: true,
-      });
+      event = await warService.createEvent({ guildId: config.guildId, title, startAt: cycle.warStart, deadlineAt: cycle.deadline, remindAt, auto: true });
     } catch (err) {
       if (db.isUniqueViolation(err)) {
-        logEvent('sched', 'create', { result: 'skipped', reason: 'duplicate', guild: config.guildId }); // another tick/process already created this war
+        logEvent('sched', 'create', { kind, result: 'skipped', reason: 'duplicate', guild: config.guildId }); // another tick/process already created it
         return;
       }
       throw err;
     }
-    await post(config, event, now, 'auto-created', 'created');
+    await post(config, kind, event, now, 'auto-created', 'created');
+  }
+
+  await each('create', configs, async (config) => {
+    const sc = config.schedule;
+
+    // The weekly war (unchanged: relative lock time).
+    if (!postBackoff.get(backoffKey(config, 'war')) || now >= postBackoff.get(backoffKey(config, 'war'))) {
+      const cycle = warService.computeCycle(sc, now);
+      await autoCreateOne(config, 'war', cycle, warService.buildTitle(cycle.warStart, sc),
+        warService.remindAtFor(cycle.deadline, sc.remindBeforeHours, now), warService.DUPLICATE_WINDOW);
+    }
+
+    // The weekly scrim: its own switch and cycle (absolute lock time).
+    if (sc.scrim && sc.scrim.enabled && (!postBackoff.get(backoffKey(config, 'scrim')) || now >= postBackoff.get(backoffKey(config, 'scrim')))) {
+      const cycle = warService.computeScrimCycle(sc.scrim, now);
+      await autoCreateOne(config, 'scrim', cycle, warService.buildScrimTitle(cycle.warStart, sc.scrim),
+        cycle.remindAt, warService.SCRIM_DUPLICATE_WINDOW);
+    }
   });
 }
 

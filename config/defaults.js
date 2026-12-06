@@ -44,6 +44,19 @@ module.exports = {
     lockBeforeHours: 2, // lock registration N hours before the war starts
     remindBeforeHours: 3, // remind N hours before the lock (0 = off)
     openPing: false, // when the war message is auto-posted, one extra message tags the member role ("no mass tags" stays the default)
+    // The weekly scrim: its own cycle, independent of the war above (enabled separately). Absolute lock time (lockDay/lockTime)
+    // because the guild wants a fixed "Thursday 12:00 close", not "N hours before the match".
+    scrim: {
+      enabled: false,
+      warDay: 4, // 4 = Thứ 5
+      warTime: '20:30',
+      warDurationMinutes: 60,
+      openDay: 1, // vote opens Monday 00:00
+      openTime: '00:00',
+      lockDay: 4, // vote closes Thursday 12:00
+      lockTime: '12:00',
+      remindBeforeHours: 1, // remind 11:00 Thursday (0 = off)
+    },
   },
 
   // Registration message refresh is debounced so 80 people clicking at once

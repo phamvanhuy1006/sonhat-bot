@@ -35,12 +35,14 @@ function countsLine(regs) {
   return `✅ ${s.join} · ❌ ${s.absent}`;
 }
 
-// The war time is fixed by the guild schedule (earliest start in the future); the admin only picks the deadline.
-async function showCreateModal(interaction, config) {
-  const schedule = config.schedule;
-  const { warStart, deadline } = warService.computeCycle(schedule, new Date());
+// The match time is fixed by the guild schedule (earliest start in the future); the admin only picks the deadline.
+async function showCreateModal(interaction, config, kind = 'war') {
+  const scrim = kind === 'scrim';
+  if (scrim && !(config.schedule.scrim && config.schedule.scrim.enabled)) return interaction.editReply('⚠️ Scrim đang tắt. Bật ở ⚙️ Cài đặt trước.');
+  const schedule = scrim ? config.schedule.scrim : config.schedule;
+  const { warStart, deadline } = scrim ? warService.computeScrimCycle(schedule, new Date()) : warService.computeCycle(schedule, new Date());
   return interaction.showModal(
-    buildCreateModal({ deadline: formatLocalDateTime(deadline), war: warService.formatWarWindow(warStart, schedule) })
+    buildCreateModal({ deadline: formatLocalDateTime(deadline), war: warService.formatWarWindow(warStart, schedule), scrim })
   );
 }
 
@@ -66,19 +68,26 @@ Bài đang ở <#${event.channelId}>, kênh thông báo hiện tại là <#${con
 
 const canMove = warService.canMoveMessage;
 
-async function onCreateSubmit(interaction, config) {
+// `kind` = 'war' (the weekly guild war) or 'scrim' (the weekly scrim): same path, different cycle and title.
+async function onCreateSubmit(interaction, config, kind = 'war') {
+  const scrim = kind === 'scrim';
+  if (scrim && !(config.schedule.scrim && config.schedule.scrim.enabled)) return interaction.editReply('⚠️ Scrim đang tắt. Bật ở ⚙️ Cài đặt trước.');
   if (!config.announceChannelId) return interaction.editReply('⚠️ Chưa chọn kênh thông báo. Dùng lệnh /setup trước.');
   const now = new Date();
-  const { warStart: startAt } = warService.computeCycle(config.schedule, now);
-  const title = warService.buildTitle(startAt, config.schedule);
-  const existing = await warService.findEventByStart(interaction.guildId, startAt);
+  const cycle = scrim ? warService.computeScrimCycle(config.schedule.scrim, now) : warService.computeCycle(config.schedule, now);
+  const { warStart: startAt } = cycle;
+  const title = scrim ? warService.buildScrimTitle(startAt, config.schedule.scrim) : warService.buildTitle(startAt, config.schedule);
+  const windowMs = scrim ? warService.SCRIM_DUPLICATE_WINDOW : warService.DUPLICATE_WINDOW;
+  const existing = await warService.findEventByStart(interaction.guildId, startAt, windowMs);
   if (existing) {
-    logEvent('admin', 'create', { ...ixCtx(interaction), result: 'existing', eid: String(existing._id), status: existing.status });
+    logEvent('admin', 'create', { ...ixCtx(interaction), kind, result: 'existing', eid: String(existing._id), status: existing.status });
     return interaction.editReply(existingWeekReply(existing, config));
   }
   const deadlineAt = parseLocalDateTime(interaction.fields.getTextInputValue('deadline'), now);
   const error = warService.validateEventTimes(startAt, deadlineAt, now);
   if (error) return interaction.editReply(`❌ ${error}`);
+  // A scrim's default lock is its own absolute time (Thursday 12:00), not N hours before the match as the war's is.
+  const remindAt = scrim ? cycle.remindAt : warService.remindAtFor(deadlineAt, config.schedule.remindBeforeHours, now);
 
   let event;
   try {
@@ -87,25 +96,25 @@ async function onCreateSubmit(interaction, config) {
       title,
       startAt,
       deadlineAt,
-      remindAt: warService.remindAtFor(deadlineAt, config.schedule.remindBeforeHours, now),
+      remindAt,
       auto: false,
     });
   } catch (err) {
     if (!db.isUniqueViolation(err)) throw err;
-    const raced = await warService.findEventByStart(interaction.guildId, startAt); // created by a parallel click / the scheduler
+    const raced = await warService.findEventByStart(interaction.guildId, startAt, windowMs); // created by a parallel click / the scheduler
     if (!raced) throw err;
-    logEvent('admin', 'create', { ...ixCtx(interaction), result: 'existing', eid: String(raced._id), status: raced.status, raced: true });
+    logEvent('admin', 'create', { ...ixCtx(interaction), kind, result: 'existing', eid: String(raced._id), status: raced.status, raced: true });
     return interaction.editReply(existingWeekReply(raced, config));
   }
   try {
     const posted = await postWarMessage(interaction.client, config, event);
     if (!posted) throw new Error('the war message is already being posted');
     schedulePanelRefresh(interaction.client, interaction.guildId); // the dashboard shows the new event
-    logEvent('admin', 'create', { ...ixCtx(interaction), result: 'created', eid: String(event._id), deadline: deadlineAt.toISOString() });
+    logEvent('admin', 'create', { ...ixCtx(interaction), kind, result: 'created', eid: String(event._id), deadline: deadlineAt.toISOString() });
     return interaction.editReply(`✅ Đã tạo **${title}** và đăng ở ${warService.messageLink(posted)}`);
   } catch (err) {
     console.error('[admin] post war message:', err.message);
-    logEvent('admin', 'create', { ...ixCtx(interaction), result: 'error', stage: 'post', eid: String(event._id), err });
+    logEvent('admin', 'create', { ...ixCtx(interaction), kind, result: 'error', stage: 'post', eid: String(event._id), err });
     return interaction.editReply(
       `❌ Không đăng được thông báo vào <#${config.announceChannelId}>. Kiểm tra quyền của bot (Xem kênh, Gửi tin nhắn, Nhúng liên kết).`
     );
@@ -145,9 +154,13 @@ async function onMove(interaction, config, eventId) {
   return done(`✅ Đã chuyển **${event.title}** sang <#${config.announceChannelId}>: ${warService.messageLink(result.event)}. Đăng ký giữ nguyên.${note}`);
 }
 
-async function onLock(interaction, config) {
-  const event = await warService.getCurrentEvent(interaction.guildId);
-  if (!event) return interaction.editReply(NO_EVENT);
+// `eventId` = the event the clicked dashboard block belongs to (a scrim and a war may both be open). Without it (an old
+// dashboard, posted before the ids carried one) the current event is used, as before.
+async function onLock(interaction, config, eventId = null) {
+  // A dashboard block with no event sends "none-war" / "none-scrim": not an id, so it falls back to the current event.
+  const id = db.isId(String(eventId)) ? eventId : null;
+  const event = id ? await warService.getEvent(id) : await warService.getCurrentEvent(interaction.guildId);
+  if (!event || event.guildId !== interaction.guildId) return interaction.editReply(NO_EVENT);
   let updated;
   let message;
   let lockResult;
@@ -419,6 +432,8 @@ async function handle(interaction, parts) {
   switch (action) {
     case 'create':
       return showCreateModal(interaction, config);
+    case 'scrimModal':
+      return showCreateModal(interaction, config, 'scrim');
     case 'settings':
       return interaction.showModal(buildSettingsModal(config, stylesOf(interaction.guild, config)));
     case 'createModal':
@@ -426,9 +441,11 @@ async function handle(interaction, parts) {
     case 'settingsModal':
       return onSettingsSubmit(interaction, config);
     case 'lock':
-      return onLock(interaction, config);
+      return onLock(interaction, config, parts[2]);
     case 'regexp':
-      return regExport.onExport(interaction, config);
+      return regExport.onExport(interaction, config, { eventId: db.isId(String(parts[2])) ? parts[2] : null });
+    case 'scrim':
+      return onCreateSubmit(interaction, config, 'scrim');
     case 'report':
       return report.onReport(interaction, config);
     case 'rimp':

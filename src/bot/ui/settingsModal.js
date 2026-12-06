@@ -35,24 +35,25 @@ function buildSettingsModal(config, styles) {
         maxLength: 20,
         description: 'Thêm +tag = bot tag role thành viên khi mở báo danh. Để trống = tắt tự động tạo bang chiến',
       }),
-      textField('timing', 'Hạn chốt / nhắc (giờ, vd: 2/3)', {
-        value: v.timing,
-        maxLength: 20,
-        description: 'Chốt trước giờ đánh 2 tiếng / nhắc trước hạn chốt 3 tiếng (0 = không nhắc)',
+      textField('timing', 'Chốt / nhắc | scrim', {
+        value: v.timing + (v.scrim ? ` | ${v.scrim}` : ''),
+        maxLength: 90,
+        description: 'Hạn chốt/nhắc (vd 2/3). Sau dấu |: scrim "T5 20:30 / T2 00:00 / T5 12:00 / 1"',
       })
     );
 }
 
-// `values` = { deadline, war } strings: deadline prefill and the war window shown in the field description
+// `values` = { deadline, war } strings: deadline prefill and the war window shown in the field description.
+// scrim = the weekly scrim: same form, its own title.
 function buildCreateModal(values) {
   return new ModalBuilder()
     .setCustomId('adm:createModal')
-    .setTitle('Tạo bang chiến')
+    .setTitle(values.scrim ? 'Tạo scrim' : 'Tạo bang chiến')
     .addLabelComponents(
       textField('deadline', 'Hạn chốt đăng ký (dd/mm HH:mm)', {
         value: values.deadline,
         maxLength: 20,
-        description: values.war ? `Giờ Việt Nam. Bang chiến: ${values.war}` : 'Giờ Việt Nam, vd: 25/12 18:00',
+        description: values.war ? `Giờ Việt Nam. ${values.scrim ? 'Scrim' : 'Bang chiến'}: ${values.war}` : 'Giờ Việt Nam, vd: 25/12 18:00',
       })
     );
 }

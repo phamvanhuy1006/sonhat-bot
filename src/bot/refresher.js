@@ -192,18 +192,23 @@ async function retryPendingSaves() {
 const panelTimers = new Map();
 const GONE_CODES = new Set([10003, 10008]); // Unknown Channel / Unknown Message: the dashboard was deleted
 
-// The dashboard payload of a guild: the current event, its numbers and the last in-game roster import.
+// The dashboard payload of a guild: every open event (a scrim and a war may both be open), its numbers and the last in-game
+// roster import. Scrim first: it closes earlier in the week.
 async function buildPanelFor(guild, config) {
-  const event = await warService.getCurrentEvent(config.guildId);
-  const infos = completeInfos(guild, config); // the member list is built once for both numbers below
-  let stats = null;
-  if (event) {
-    const regs = await listRegistrations(event._id);
-    stats = eventStats(event, regs, config, { unregistered: unregisteredCount(guild, config, regs, infos) });
-  }
+  const events = (await warService.listActiveEvents(config.guildId)).filter((e) => e.status === 'open' || e.status === 'locked' || e.status === 'published');
+  const infos = completeInfos(guild, config); // the member list is built once for every number below
+  const cards = await Promise.all(
+    events.map(async (event) => {
+      const regs = await listRegistrations(event._id);
+      return { kind: warService.kindOf(event), event, regs, stats: eventStats(event, regs, config, { unregistered: unregisteredCount(guild, config, regs, infos) }) };
+    })
+  );
+  cards.sort((a, b) => (a.kind === b.kind ? new Date(a.event.startAt) - new Date(b.event.startAt) : a.kind === 'scrim' ? -1 : 1));
+  if (!cards.some((c) => c.kind === 'scrim')) cards.unshift({ kind: 'scrim', event: null, stats: null });
+  if (!cards.some((c) => c.kind === 'war')) cards.push({ kind: 'war', event: null, stats: null });
   const meta = await gameRosterService.latestMeta(config.guildId).catch(() => null); // count + date only, not the member list
   const headcount = await headcountService.loadHeadcount(config.guildId).catch(() => null); // official / apprentice ranks of the same roster
-  return buildPanel({ event, stats, game: meta ? { count: meta.count, at: meta.importedAt } : null, roleEmpty: roleIsEmpty(guild, config, infos), headcount, rosterTarget: headcountService.targetOf(config), config });
+  return buildPanel({ cards, game: meta ? { count: meta.count, at: meta.importedAt } : null, roleEmpty: roleIsEmpty(guild, config, infos), headcount, rosterTarget: headcountService.targetOf(config), config });
 }
 
 // Forgets the stored ids only while they are still the ones that failed (a dashboard posted meanwhile is kept).

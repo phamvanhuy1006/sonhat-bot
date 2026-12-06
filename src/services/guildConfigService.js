@@ -1,7 +1,7 @@
 const db = require('../db');
 const defaults = require('../../config/defaults');
 const { parseDayTime, formatDayTime } = require('../utils/time');
-const { computeCycle } = require('./warService');
+const { computeCycle, computeScrimCycle } = require('./warService');
 const { splitClassToken, plainClass } = require('./lineupStyle');
 const { classId } = require('./registrationService');
 const features = require('./features');
@@ -32,7 +32,49 @@ function formatSettings(config, styles) {
     war: formatDayTime(s.warDay, s.warTime),
     open: s.enabled ? `${formatDayTime(s.openDay, s.openTime)}${s.openPing ? OPEN_PING_TOKEN : ''}` : '',
     timing: `${s.lockBeforeHours}/${s.remindBeforeHours}`,
+    scrim: s.scrim && s.scrim.enabled ? `${formatDayTime(s.scrim.warDay, s.scrim.warTime)} / ${formatDayTime(s.scrim.openDay, s.scrim.openTime)} / ${formatDayTime(s.scrim.lockDay, s.scrim.lockTime)} / ${s.scrim.remindBeforeHours}` : '',
   };
+}
+
+// "T5 20:30 / T2 00:00 / T5 12:00 / 1" -> { enabled: true, warDay, warTime, ... }
+// '' -> undefined (the field was left alone: keep what is stored). 'off' -> 'off' (turn the scrim off).
+function parseScrim(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return { value: undefined };
+  if (/^(off|tắt|tat)$/i.test(raw)) return { value: 'off' };
+  const parts = raw.split('/').map((s) => s.trim());
+  if (parts.length < 3 || parts.length > 4) return { error: 'Scrim không hợp lệ. Ví dụ: T5 20:30 / T2 00:00 / T5 12:00 / 1' };
+  const war = parseDayTime(parts[0]);
+  const open = parseDayTime(parts[1]);
+  const lock = parseDayTime(parts[2]);
+  if (!war) return { error: 'Giờ scrim không hợp lệ. Ví dụ: T5 20:30' };
+  if (!open) return { error: 'Giờ mở vote không hợp lệ. Ví dụ: T2 00:00' };
+  if (!lock) return { error: 'Giờ đóng vote không hợp lệ. Ví dụ: T5 12:00' };
+  const remindText = (parts[3] || '1').replace(',', '.');
+  const remindBeforeHours = Number(remindText);
+  if (!Number.isFinite(remindBeforeHours) || remindBeforeHours < 0 || remindBeforeHours > 168) {
+    return { error: 'Số giờ nhắc trước khi đóng phải từ 0 đến 168 (0 = không nhắc).' };
+  }
+  const scrim = {
+    enabled: true,
+    warDay: war.day,
+    warTime: war.time,
+    warDurationMinutes: defaults.schedule.scrim.warDurationMinutes,
+    openDay: open.day,
+    openTime: open.time,
+    lockDay: lock.day,
+    lockTime: lock.time,
+    remindBeforeHours,
+  };
+  // The lock must fall in the week of the match and before it. computeScrimCycle's previousWeekly can only walk back, so a
+  // later time on the same weekday silently lands a whole week early: check the weekday order too, not just the dates.
+  const HOUR_MS = 60 * 60 * 1000;
+  const cycle = computeScrimCycle(scrim, new Date());
+  const sameWeek = (a, b) => b - a <= 7 * 24 * HOUR_MS;
+  if (!(sameWeek(cycle.openAt, cycle.deadline) && sameWeek(cycle.deadline, cycle.warStart) && cycle.openAt < cycle.deadline && cycle.deadline < cycle.warStart)) {
+    return { error: 'Mốc mở / đóng vote phải nằm trong tuần của trận và theo thứ tự mở → đóng → trận.' };
+  }
+  return { value: scrim };
 }
 
 // Raw modal strings -> { value } or { error }.
@@ -40,7 +82,11 @@ function formatSettings(config, styles) {
 // `autoEmoji(classList)` -> Map<className, name|null> of the server emoji auto-matching picks: a :token: equal to it is NOT
 // stored as an override (auto-matching stays the default) - unless it equals the override already stored for that class
 // (`prevEmojis` = config.classEmojis): a deliberate choice is preserved. Anything else is an explicit override.
-function parseSettings({ classes, groupCount, war, open, timing }, { autoEmoji, prevEmojis = [] } = {}) {
+function parseSettings({ classes, groupCount, war, open, timing, scrim }, { autoEmoji, prevEmojis = [] } = {}) {
+  // The modal holds 5 components at most, so the scrim rides in the "timing" field after a "|" ("2/3 | T5 20:30 / ...").
+  // A separate `scrim` key is still read (older callers, tests).
+  const [timingPart, scrimPart] = String(timing ?? '').split('|');
+  if (scrim === undefined) scrim = scrimPart;
   // "🩸 Huyết Hà :HH_icon:" -> class "🩸 Huyết Hà" (the identity stored in registrations) + emoji override "HH_icon".
   const parsed = String(classes || '')
     .split(/\r?\n/)
@@ -82,7 +128,7 @@ function parseSettings({ classes, groupCount, war, open, timing }, { autoEmoji, 
   const warDt = parseDayTime(war);
   if (!warDt) return { error: 'Lịch đánh không hợp lệ. Ví dụ: T7 20:00' };
 
-  const m = /^\s*(\d+(?:[.,]\d+)?)\s*\/\s*(\d+(?:[.,]\d+)?)\s*$/.exec(String(timing || ''));
+  const m = /^\s*(\d+(?:[.,]\d+)?)\s*\/\s*(\d+(?:[.,]\d+)?)\s*$/.exec(String(timingPart || ''));
   if (!m) return { error: 'Hạn chốt/nhắc không hợp lệ. Ví dụ: 2/3' };
   const lockBeforeHours = Number(m[1].replace(',', '.'));
   const remindBeforeHours = Number(m[2].replace(',', '.'));
@@ -99,7 +145,15 @@ function parseSettings({ classes, groupCount, war, open, timing }, { autoEmoji, 
     if (cycle.openAt >= cycle.deadline) return { error: 'Giờ mở đăng ký phải trước hạn chốt.' };
   }
 
-  return { value: { classes: classList, classEmojis, groupCount: count, schedule } };
+  // The scrim is only written when the field says something: an untouched field leaves the stored schedule exactly as it was
+  // (a guild that never used the scrim keeps its old config, and the round-trip tests stay untouched). 'off' turns it off.
+  const scrimParsed = parseScrim(scrim);
+  if (scrimParsed.error) return { error: scrimParsed.error };
+  const next = { ...schedule };
+  if (scrimParsed.value === 'off') next.scrim = null;
+  else if (scrimParsed.value) next.scrim = scrimParsed.value;
+
+  return { value: { classes: classList, classEmojis, groupCount: count, schedule: next } };
 }
 
 // ---------- db ----------
@@ -147,6 +201,13 @@ function invalidPatch(patch) {
     if (sc.warDurationMinutes !== undefined && !(sc.warDurationMinutes >= 1)) return 'schedule';
     if ([sc.lockBeforeHours, sc.remindBeforeHours].some((v) => v !== undefined && !(v >= 0))) return 'schedule';
     if (sc.openPing !== undefined && typeof sc.openPing !== 'boolean') return 'schedule';
+    if (sc.scrim !== undefined) {
+      if (sc.scrim === null) return null; // turning the scrim off is always valid
+      const x = sc.scrim;
+      if (!day(x.warDay) || !day(x.openDay) || !day(x.lockDay)) return 'schedule';
+      if (x.warDurationMinutes !== undefined && !(x.warDurationMinutes >= 1)) return 'schedule';
+      if (x.remindBeforeHours !== undefined && !(x.remindBeforeHours >= 0)) return 'schedule';
+    }
   }
   return null;
 }

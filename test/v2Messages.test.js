@@ -138,6 +138,7 @@ beforeEach(() => {
   guild = makeGuild();
   warService.getEvent = async () => event;
   warService.getCurrentEvent = async () => event;
+  warService.listActiveEvents = async () => (event ? [event] : []); // the dashboard reads every open event, not just one
   warService.listAllWithMessage = async () => (event ? [event] : []);
   mock.method(console, 'error', () => {});
   mock.method(console, 'warn', () => {});

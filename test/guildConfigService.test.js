@@ -156,6 +156,7 @@ describe('formatSettings', () => {
       war: 'CN 20:00',
       open: 'T2 09:00',
       timing: '2/3',
+      scrim: '',
     });
   });
   it('open is empty when auto-open disabled', () => {
@@ -190,8 +191,26 @@ describe('formatSettings', () => {
     assert.match(parseSettings({ classes: 'A', groupCount: '1', war: 'CN 20:00', open: 'xyz +tag', timing: '2/3' }).error, /Giờ mở đăng ký/);
   });
   it('round-trips the shipped defaults', () => {
-    const { warDurationMinutes, ...schedule } = defaults.schedule; // fixed duration is not a settings field
+    // warDurationMinutes is not a settings field; the scrim is only stored once it has been configured (defaults ship it off)
+    const { warDurationMinutes, scrim, ...schedule } = defaults.schedule;
     const c = { classes: defaults.classes, groupCount: defaults.groupCount, schedule: { ...schedule, enabled: true } };
     assert.deepEqual(parseSettings(formatSettings(c)).value, { classes: c.classes, classEmojis: [], groupCount: c.groupCount, schedule: c.schedule });
+  });
+  it('a configured scrim round-trips', () => {
+    const c = { classes: ['A'], groupCount: 1, schedule: { ...defaults.schedule, enabled: true, scrim: { ...defaults.schedule.scrim, enabled: true } } };
+    const v = parseSettings(formatSettings(c)).value;
+    assert.deepEqual(v.schedule.scrim, c.schedule.scrim);
+    assert.equal(formatSettings(c).scrim, 'T5 20:30 / T2 00:00 / T5 12:00 / 1');
+  });
+  it('an untouched scrim field keeps what is stored; "off" clears it; garbage is refused', () => {
+    assert.equal(parseSettings({ classes: 'A', groupCount: '1', war: 'CN 20:00', timing: '2/3' }).value.schedule.scrim, undefined);
+    assert.equal(parseSettings({ classes: 'A', groupCount: '1', war: 'CN 20:00', timing: '2/3', scrim: 'off' }).value.schedule.scrim, null);
+    assert.match(parseSettings({ classes: 'A', groupCount: '1', war: 'CN 20:00', timing: '2/3', scrim: 'T5' }).error, /Scrim không hợp lệ/);
+    assert.match(parseSettings({ classes: 'A', groupCount: '1', war: 'CN 20:00', timing: '2/3', scrim: 'T5 20:30 / T2 00:00 / T9 12:00' }).error, /Giờ đóng vote/);
+    assert.match(parseSettings({ classes: 'A', groupCount: '1', war: 'CN 20:00', timing: '2/3', scrim: 'T5 20:30 / T2 00:00 / T5 12:00 / 200' }).error, /0 đến 168/);
+    // a lock later than the match on the same weekday would land a week earlier (previousWeekly never goes forward): refused
+    assert.match(parseSettings({ classes: 'A', groupCount: '1', war: 'CN 20:00', timing: '2/3', scrim: 'T5 20:30 / T2 00:00 / T5 21:00' }).error, /Mốc mở \/ đóng vote/);
+    // opening the vote on the match's own weekday, earlier that day, is fine
+    assert.equal(parseSettings({ classes: 'A', groupCount: '1', war: 'CN 20:00', timing: '2/3', scrim: 'T5 20:30 / T5 00:00 / T5 12:00' }).error, undefined);
   });
 });

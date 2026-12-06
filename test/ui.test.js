@@ -287,19 +287,21 @@ describe('buildPanel (live V2 dashboard)', () => {
   const statsFor = (event, regs, extra) => eventStats(event, regs, { classes: CLASSES, groupCount: 2 }, extra);
   const idsOf = (v2) => v2.buttons.map((b) => b.custom_id);
 
-  it('no event: "Chưa có bang chiến", create enabled, lock / publish disabled', () => {
+  it('no event: both blocks say so, create enabled, lock / publish disabled', () => {
     const v2 = assertV2Message(buildPanel({ config: { features: { violations: true, draw: true } } }));
     assert.match(v2.text, /### 🏯 Bảng điều khiển/);
+    assert.match(v2.text, /Chưa có scrim tuần này/);
     assert.match(v2.text, /Chưa có bang chiến tuần này/);
     assert.match(v2.text, /-# Chỉ quản lý dùng được các nút này\./);
-    assert.deepEqual(idsOf(v2), ['adm:create', 'adm:lock', 'tm:pub', 'adm:regexp', 'adm:unreg', 'adm:game', 'adm:report', 'adm:settings', 'adm:offcfg']);
+    assert.deepEqual(idsOf(v2), ['adm:scrimModal', 'adm:lock:none-scrim', 'adm:regexp:none-scrim', 'adm:create', 'adm:lock:none-war', 'tm:pub:none', 'adm:regexp:none-war', 'adm:unreg', 'adm:game', 'adm:report', 'adm:settings', 'adm:offcfg']);
     for (const gone of ['adm:export', 'adm:roster', 'adm:sheetsync']) assert.ok(!idsOf(v2).includes(gone), `${gone} left the dashboard`);
-    assert.deepEqual(v2.json[0].components.filter((c) => c.type === 1).map((r) => r.components.map((b) => b.label)), [['⚔️ Tạo bang chiến', '🔒 Chốt', '📢 Công bố', '📋 Dữ liệu đăng ký'], ['👥 Chưa đăng ký', '🎮 Thành viên game', '📊 Báo cáo'], ['⚙️ Cài đặt', '🎚️ Ngưỡng']], 'rows of at most 4 buttons (the retired ⚖️ / 🎲 stay off even with an old config)');
+    assert.deepEqual(v2.json[0].components.filter((c) => c.type === 1).map((r) => r.components.map((b) => b.label)), [['🟣 Tạo scrim', '🔒 Chốt', '📋 Dữ liệu scrim'], ['⚔️ Tạo bang chiến', '🔒 Chốt', '📢 Công bố', '📋 Dữ liệu đăng ký'], ['👥 Chưa đăng ký', '🎮 Thành viên game', '📊 Báo cáo'], ['⚙️ Cài đặt', '🎚️ Ngưỡng']], 'one row per event, then the member rows');
     assert.ok(!idsOf(v2).includes('adm:teams'), 'no Chia đội button any more');
     assert.ok(!v2.text.includes('Chia đội') && !v2.text.includes('Tự chia'));
     const disabled = (id) => v2.buttons.find((b) => b.custom_id === id).disabled === true;
     assert.equal(disabled('adm:create'), false);
-    for (const id of ['adm:lock', 'tm:pub', 'adm:regexp']) assert.equal(disabled(id), true, id);
+    assert.equal(disabled('adm:scrimModal'), false);
+    for (const id of ['adm:lock:none-scrim', 'adm:regexp:none-scrim', 'adm:lock:none-war', 'tm:pub:none', 'adm:regexp:none-war']) assert.equal(disabled(id), true, id);
     assert.equal(disabled('adm:report'), false);
     assert.ok(!v2.text.includes('Game:'), 'no roster import -> no game line');
   });
@@ -309,7 +311,7 @@ describe('buildPanel (live V2 dashboard)', () => {
     const v2 = assertV2Message(buildPanel({ event, stats: statsFor(event, regs, { unregistered: 20 }) }));
     assert.match(v2.text, /⚔️ \*\*Bang chiến CN 20:00 \(11\/10\)\*\* · 🟢 Đang mở đăng ký\n⏰ Chốt <t:\d+:t> <t:\d+:d> \(<t:\d+:R>\)/);
     assert.match(v2.text, /✅ \*\*40\*\*\/60 đi · ❌ 0 vắng · ⏳ 20 chưa đăng ký/);
-    const lock = v2.buttons.find((b) => b.custom_id === 'adm:lock');
+    const lock = v2.buttons.find((b) => b.custom_id === `adm:lock:${event._id}`);
     assert.equal(lock.label, '🔒 Chốt');
     assert.ok(!lock.disabled);
     const pub = v2.buttons.find((b) => b.custom_id === `tm:pub:${event._id}`);
@@ -321,13 +323,13 @@ describe('buildPanel (live V2 dashboard)', () => {
   it('locked event: the lock button becomes "🟢 Mở lại"; published event: it is disabled', () => {
     const locked = makeEvent({ status: 'locked' });
     const l = assertV2Message(buildPanel({ event: locked, stats: statsFor(locked, regsOf(3)) }));
-    const reopen = l.buttons.find((b) => b.custom_id === 'adm:lock');
+    const reopen = l.buttons.find((b) => b.custom_id === `adm:lock:${locked._id}`);
     assert.equal(reopen.label, '🟢 Mở lại');
     assert.ok(!reopen.disabled);
     assert.ok(!l.text.includes('chốt <t:'), 'deadline only while open');
     const published = makeEvent({ status: 'published' });
     const p = assertV2Message(buildPanel({ event: published, stats: statsFor(published, regsOf(3)) }));
-    assert.equal(p.buttons.find((b) => b.custom_id === 'adm:lock').disabled, true);
+    assert.equal(p.buttons.find((b) => b.custom_id === `adm:lock:${published._id}`).disabled, true);
   });
   it('missing healer / tank warnings and the unregistered part is left out when unknown', () => {
     const event = makeEvent();

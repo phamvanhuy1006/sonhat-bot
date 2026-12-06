@@ -10,6 +10,8 @@ const STATUS_LABELS = {
 };
 const REG_LABELS = { join: 'Tham gia', absent: 'Vắng' };
 const DUPLICATE_WINDOW = 12 * HOUR;
+// Scrim: a much narrower window, or a scrim at 20:30 would be taken for a war at 20:00 the same evening.
+const SCRIM_DUPLICATE_WINDOW = 90 * 60 * 1000;
 const POST_CLAIM_MS = 10 * 60 * 1000; // a war-message post attempt older than this is considered dead
 
 // ---------- pure ----------
@@ -21,6 +23,28 @@ function computeCycle(schedule, now) {
   const deadline = new Date(warStart.getTime() - schedule.lockBeforeHours * HOUR);
   return { warStart, openAt, deadline };
 }
+
+// Times of the next scrim cycle. Unlike the war, the vote closes at an ABSOLUTE time (lockDay/lockTime: Thursday 12:00),
+// not N hours before the match. +1ms so a lock that falls exactly on the match time is not pushed back a whole week.
+// NOTE: previousWeekly never returns a time after `before`, so a lock set LATER than the match on the same weekday lands a
+// week earlier. parseSettings rejects that combination (the guild's scrim closes before the match it feeds).
+function computeScrimCycle(scrim, now) {
+  const warStart = nextWeekly(scrim.warDay, scrim.warTime, now);
+  const openAt = previousWeekly(scrim.openDay, scrim.openTime, warStart);
+  const deadline = previousWeekly(scrim.lockDay, scrim.lockTime, new Date(warStart.getTime() + 1));
+  const remindAt = scrim.remindBeforeHours > 0 ? new Date(deadline.getTime() - scrim.remindBeforeHours * HOUR) : null;
+  return { warStart, openAt, deadline, remindAt };
+}
+
+// The title a scrim event gets. Also how a scrim is told apart from a war (see kindOf): keep the "Scrim " prefix.
+function buildScrimTitle(warStart, scrim) {
+  return `Scrim ${formatDayTime(scrim.warDay, scrim.warTime)} (${formatLocalDateTime(warStart).split(' ')[0]})`;
+}
+
+// 'scrim' | 'war'. One place decides how the two are told apart: today by the title prefix, so no column is needed; switching
+// to a stored kind later only changes this function.
+const isScrim = (event) => /^Scrim /.test(String((event && event.title) || ''));
+const kindOf = (event) => (isScrim(event) ? 'scrim' : 'war');
 
 // Reminder time for an event, or null when off or already past (avoid pinging right after posting).
 function remindAtFor(deadlineAt, remindBeforeHours, now) {
@@ -139,12 +163,12 @@ function getLatestEvent(guildId) {
   return db.one(`${EVENT_SQL} where w.guild_id = $1 order by w.start_at desc limit 1`, [guildId]);
 }
 
-// The event of that guild for the war week of `startAt` (any status), or null: an event within DUPLICATE_WINDOW of it, so a
+// The event of that guild for the war week of `startAt` (any status), or null: an event within `windowMs` of it, so a
 // changed warDay / warTime cannot open a second war the same week (the exact unique index stays as the backstop).
 // Preference: the exact start, then an unfinished event, then the nearest.
-async function findEventByStart(guildId, startAt) {
+async function findEventByStart(guildId, startAt, windowMs = DUPLICATE_WINDOW) {
   const t = new Date(startAt).getTime();
-  const rows = await db.q(`${EVENT_SQL} where w.guild_id = $1 and w.start_at between $2 and $3`, [guildId, new Date(t - DUPLICATE_WINDOW), new Date(t + DUPLICATE_WINDOW)]);
+  const rows = await db.q(`${EVENT_SQL} where w.guild_id = $1 and w.start_at between $2 and $3`, [guildId, new Date(t - windowMs), new Date(t + windowMs)]);
   const rank = (e) => [new Date(e.startAt).getTime() === t ? 0 : 1, e.status === 'done' ? 1 : 0, Math.abs(new Date(e.startAt).getTime() - t)];
   rows.sort((a, b) => {
     const x = rank(a);
@@ -298,6 +322,12 @@ module.exports = {
   REG_LABELS,
   POST_CLAIM_MS,
   computeCycle,
+  computeScrimCycle,
+  buildScrimTitle,
+  isScrim,
+  kindOf,
+  SCRIM_DUPLICATE_WINDOW,
+  DUPLICATE_WINDOW,
   remindAtFor,
   shouldAutoCreate,
   buildTitle,

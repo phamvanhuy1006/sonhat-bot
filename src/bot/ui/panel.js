@@ -288,8 +288,16 @@ function buildFeaturesSetupView(config, note) {
   };
 }
 
-// The ⚙️ Nâng cao screen (ctx.view === 'adv'): the separate-channel sub-views, only those of the enabled features (🎮 is always there).
-function buildAdvancedSetupView(config, note) {
+// The ⚙️ Nâng cao screen (ctx.view === 'adv'): the scrim channel, then the separate-channel sub-views, only those of the enabled
+// features (🎮 is always there).
+function buildAdvancedSetupView(config, note, ctx = {}) {
+  const scrimChan = new ChannelSelectMenuBuilder()
+    .setCustomId('setup:scrimchan')
+    .setPlaceholder('Kênh báo danh scrim (để trống = kênh thông báo)')
+    .setChannelTypes(ChannelType.GuildText)
+    .setMinValues(0)
+    .setMaxValues(1);
+  if (config.scrimChannelId) scrimChan.setDefaultChannels(config.scrimChannelId);
   const row = new ActionRowBuilder().addComponents(button('setup:gnview', '🎮 Bảng liên kết tên'));
   if (isOn(config, 'mailbox')) row.addComponents(button('setup:mbview', '📮 Hòm thư'));
   if (isOn(config, 'events')) row.addComponents(button('setup:evview', '🎉 Sự kiện'));
@@ -297,11 +305,16 @@ function buildAdvancedSetupView(config, note) {
   if (isOn(config, 'voiceHang')) row.addComponents(button('setup:voiceview', '🎧 Treo voice'));
   const lines = [
     '**⚙️ Nâng cao**',
+    config.scrimChannelId ? channelLine('Kênh báo danh scrim', config.scrimChannelId, ctx.guild) : '🟣 Kênh báo danh scrim: _dùng kênh thông báo_ (bấm menu để tách ra)',
     'Chỉ cần khi muốn kênh riêng cho từng bảng. 📌 Đăng tất cả đã dùng kênh mặc định (kênh thông báo / kênh admin).',
     'Muốn thêm 📮 / 🎉 / 🚪 / 🎧 ở đây: bật ở 🧩 Tính năng trước.',
   ];
   if (note) lines.push('', note);
-  return { content: truncate(lines.join('\n'), 2000), allowedMentions: { parse: [] }, components: [row, new ActionRowBuilder().addComponents(button('setup:main', '↩ Quay lại'))] };
+  return {
+    content: truncate(lines.join('\n'), 2000),
+    allowedMentions: { parse: [] },
+    components: [new ActionRowBuilder().addComponents(scrimChan), row, new ActionRowBuilder().addComponents(button('setup:main', '↩ Quay lại'))],
+  };
 }
 
 // The 🎧 Treo voice screen (ctx.view === 'voice'): the voice channel the bot sits in. ctx.voiceStatus = where the bot is now.
@@ -330,7 +343,7 @@ function buildVoiceSetupView(config, note, ctx = {}) {
 
 function buildSetupView(config, note, ctx = {}) {
   if (ctx.view === 'feat') return buildFeaturesSetupView(config, note);
-  if (ctx.view === 'adv') return buildAdvancedSetupView(config, note);
+  if (ctx.view === 'adv') return buildAdvancedSetupView(config, note, ctx);
   if (ctx.view === 'gate') return buildGateSetupView(config, note, ctx);
   if (ctx.view === 'gn') return buildGnSetupView(config, note, ctx);
   if (ctx.view === 'mb') return buildMailSetupView(config, note, ctx);

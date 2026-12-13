@@ -27,10 +27,17 @@ function warWhen(config) {
   return s && Number.isInteger(s.warDay) && s.warTime ? ` (${formatDayTime(s.warDay, s.warTime)})` : '';
 }
 
+// " (T5 20:30)" from the scrim schedule; '' when it is missing.
+function scrimWhen(config) {
+  const s = config && config.schedule && config.schedule.scrim;
+  return s && s.enabled && Number.isInteger(s.warDay) && s.warTime ? ` (${formatDayTime(s.warDay, s.warTime)})` : '';
+}
+
 // The built-in text for a newly approved member; mentions only the channels that are configured.
 function defaultWelcomeMember(config, guild) {
   const lines = [`🎉 Chào mừng bạn đã vào **${guildNameOf(config, guild)}**! Mọi kênh của bang đã mở cho bạn.`, '', 'Vài việc nên làm ngay:'];
   if (config.announceChannelId) lines.push(`• ⚔️ Đăng ký bang chiến${warWhen(config)} ở ${link(config.announceChannelId)}: bấm Tham gia hoặc Vắng.`);
+  if (config.scrimChannelId) lines.push(`• 🟣 Đăng ký scrim${scrimWhen(config)} ở ${link(config.scrimChannelId)}: bấm Tham gia hoặc Vắng.`);
   if (config.gnChannelId) lines.push(`• 🎮 Liên kết tên nhân vật trong game ở ${link(config.gnChannelId)} để quản lý xếp đội đúng người.`);
   if (config.mailChannelId) lines.push(`• 📮 Có góp ý, thắc mắc thì gửi vào hòm thư ở ${link(config.mailChannelId)} (có thể ẩn danh).`);
   if (config.eventChannelId) lines.push(`• 🎉 Sự kiện của bang được đăng ở ${link(config.eventChannelId)}, nhớ bấm trả lời.`);

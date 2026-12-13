@@ -93,6 +93,15 @@ describe('adm:scrim (the scrim form submit)', () => {
     const r = log.filter((l) => l[0] === 'editReply').pop()[1];
     assert.match(r, /✅ Đã tạo \*\*Scrim T5 20:30 \(10\/12\)\*\*/);
   }));
+  it('posts into the guild scrim channel when one is set, the announce channel otherwise', withNow(async () => {
+    const fetched = [];
+    const client = { channels: { fetch: async (id) => (fetched.push(id), { id, guild: { id: GUILD }, send: async () => ({ id: 'm' }) }) } };
+    await adminHandler.handle(interaction({ client }).i, ['adm', 'scrim']);
+    assert.deepEqual(fetched, ['chan'], 'no scrim channel: the announce channel');
+    config.scrimChannelId = 'c-scrim';
+    await adminHandler.handle(interaction({ client }).i, ['adm', 'scrim']);
+    assert.equal(fetched.at(-1), 'c-scrim');
+  }));
 });
 
 describe('buildCreateModal custom id', () => {

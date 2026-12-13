@@ -96,7 +96,7 @@ async function missingMemberIds(client, event, roleId) {
 
 async function sendReminder(client, event) {
   const config = await getConfig(event.guildId);
-  const channelId = (config && config.announceChannelId) || event.channelId;
+  const channelId = warService.announceChannelOf(config, event) || event.channelId;
   if (!channelId) {
     logEvent('sched', 'remind', { eid: String(event._id), guild: event.guildId, pinged: 0, reason: 'no_channel', lvl: 'warn' });
     return;

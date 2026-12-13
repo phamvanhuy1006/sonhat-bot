@@ -19,7 +19,7 @@ async function sendOpenPing(client, config, event) {
   if (!config || !config.schedule || !config.schedule.openPing || !roleId || !event) return false;
   try {
     if (!(await warService.claimOpenPing(event._id))) return false; // already pinged (a retry / restart)
-    const channel = await client.channels.fetch(event.channelId || config.announceChannelId);
+    const channel = await client.channels.fetch(event.channelId || warService.announceChannelOf(config, event));
     await channel.send(buildOpenPing(event, roleId));
     logEvent('sched', 'open_ping', { result: 'sent', eid: String(event._id), guild: event.guildId });
     return true;

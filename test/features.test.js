@@ -451,15 +451,23 @@ describe('/setup 🧩 Tính năng sub-view', () => {
 
 describe('/setup ⚙️ Nâng cao sub-view', () => {
   const ids = (config) => assertMessage(buildSetupView(config, null, { view: 'adv' })).rows;
+  const buttons = (config) => ids(config)[1].components; // row 0 = the scrim channel select
+
+  it('starts with the scrim channel select (empty = the announce channel)', () => {
+    const rows = ids(cfg({ features: ALL_OFF, scrimChannelId: 'c-scrim' }));
+    assert.deepEqual(rows[0].components.map((c) => c.custom_id), ['setup:scrimchan']);
+    assert.deepEqual(rows[0].components[0].default_values.map((v) => v.id), ['c-scrim']);
+    assert.equal(rows[0].components[0].min_values, 0, 'clearing it goes back to the announce channel');
+  });
 
   it('lists 🎮 always, and 📮 / 🎉 / 🚪 / 🎧 only for the enabled features; ↩ Quay lại on its own row', () => {
     const rows = ids(cfg({ features: ALL_OFF }));
-    assert.deepEqual(rows.map((r) => r.components.map((c) => c.custom_id)), [['setup:gnview'], ['setup:main']]);
-    assert.deepEqual(ids(cfg({ features: { ...ALL_OFF, mailbox: true } }))[0].components.map((c) => c.custom_id), ['setup:gnview', 'setup:mbview']);
-    assert.deepEqual(ids(cfg({ features: { ...ALL_OFF, events: true } }))[0].components.map((c) => c.custom_id), ['setup:gnview', 'setup:evview']);
-    assert.deepEqual(ids(cfg({ features: { ...ALL_OFF, gate: true } }))[0].components.map((c) => c.custom_id), ['setup:gnview', 'setup:gateview']);
-    assert.deepEqual(ids(cfg({ features: { ...ALL_OFF, voiceHang: true } }))[0].components.map((c) => c.custom_id), ['setup:gnview', 'setup:voiceview']);
-    const all = ids(cfg({ features: ALL_ON }))[0].components;
+    assert.deepEqual(rows.map((r) => r.components.map((c) => c.custom_id)), [['setup:scrimchan'], ['setup:gnview'], ['setup:main']]);
+    assert.deepEqual(buttons(cfg({ features: { ...ALL_OFF, mailbox: true } })).map((c) => c.custom_id), ['setup:gnview', 'setup:mbview']);
+    assert.deepEqual(buttons(cfg({ features: { ...ALL_OFF, events: true } })).map((c) => c.custom_id), ['setup:gnview', 'setup:evview']);
+    assert.deepEqual(buttons(cfg({ features: { ...ALL_OFF, gate: true } })).map((c) => c.custom_id), ['setup:gnview', 'setup:gateview']);
+    assert.deepEqual(buttons(cfg({ features: { ...ALL_OFF, voiceHang: true } })).map((c) => c.custom_id), ['setup:gnview', 'setup:voiceview']);
+    const all = buttons(cfg({ features: ALL_ON }));
     assert.deepEqual(all.map((c) => c.label), ['🎮 Bảng liên kết tên', '📮 Hòm thư', '🎉 Sự kiện', '🚪 Cổng vào', '🎧 Treo voice']);
     assert.ok(all.length <= 5);
   });

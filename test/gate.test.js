@@ -360,7 +360,7 @@ describe('the /setup 🚪 Cổng vào sub-view and its health checks', () => {
   const guildFor = (opts) => world(opts).guild;
 
   it('the 🚪 button lives in ⚙️ Nâng cao (only while the gate is on); the main view adds "Chuyển bài" next to its three buttons', () => {
-    const adv = (cfg) => buildSetupView(cfg, null, { view: 'adv' }).components[0].toJSON().components.map((c) => c.custom_id);
+    const adv = (cfg) => buildSetupView(cfg, null, { view: 'adv' }).components[1].toJSON().components.map((c) => c.custom_id); // 0 = the scrim channel select
     assert.ok(adv({ ...config, features: { gate: true } }).includes('setup:gateview'));
     assert.ok(!adv({ ...config, features: { gate: false }, gateEnabled: true }).includes('setup:gateview'), 'the stored toggle wins over the legacy gateEnabled');
     assert.ok(adv({ ...config, gateEnabled: true }).includes('setup:gateview'), 'no stored toggle: gateEnabled still counts');

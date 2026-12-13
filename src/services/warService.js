@@ -46,6 +46,14 @@ function buildScrimTitle(warStart, scrim) {
 const isScrim = (event) => /^Scrim /.test(String((event && event.title) || ''));
 const kindOf = (event) => (isScrim(event) ? 'scrim' : 'war');
 
+// The channel a war / scrim message belongs in. A scrim has its own channel when the guild set one; everything else (and a
+// scrim without its own channel) uses the announce channel. `kindOrEvent` = 'war' | 'scrim' | an event.
+function announceChannelOf(config, kindOrEvent) {
+  const kind = typeof kindOrEvent === 'string' ? kindOrEvent : kindOf(kindOrEvent);
+  if (kind === 'scrim' && config && config.scrimChannelId) return config.scrimChannelId;
+  return (config && config.announceChannelId) || null;
+}
+
 // Reminder time for an event, or null when off or already past (avoid pinging right after posting).
 function remindAtFor(deadlineAt, remindBeforeHours, now) {
   if (!(remindBeforeHours > 0)) return null;
@@ -120,8 +128,10 @@ function reopenDeadline(event, schedule, now = new Date()) {
 }
 
 // The war message of an open/locked event sits in another channel than the current announce channel.
-const canMoveMessage = (event, config) =>
-  Boolean(config.announceChannelId && event.channelId && event.messageId && event.channelId !== config.announceChannelId && (event.status === 'open' || event.status === 'locked'));
+const canMoveMessage = (event, config) => {
+  const channelId = announceChannelOf(config, event);
+  return Boolean(channelId && event.channelId && event.messageId && event.channelId !== channelId && (event.status === 'open' || event.status === 'locked'));
+};
 
 function messageLink(event) {
   return event.messageId ? `https://discord.com/channels/${event.guildId}/${event.channelId}/${event.messageId}` : '';
@@ -326,6 +336,7 @@ module.exports = {
   buildScrimTitle,
   isScrim,
   kindOf,
+  announceChannelOf,
   SCRIM_DUPLICATE_WINDOW,
   DUPLICATE_WINDOW,
   remindAtFor,

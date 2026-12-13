@@ -111,7 +111,7 @@ async function postWarMessage(client, config, event) {
   let channel;
   let msg;
   try {
-    channel = await client.channels.fetch(config.announceChannelId);
+    channel = await client.channels.fetch(warService.announceChannelOf(config, event));
     msg = await channel.send(v2Create(warPayload(event, [], config, channel.guild)));
   } catch (err) {
     try {
@@ -148,7 +148,7 @@ const DELETE_IGNORED_CODES = new Set([10003, 10008]); // Unknown Channel / Unkno
 // -> { moved: true, event, oldDelete: 'ok'|'gone'|'failed' } | { moved: false }. A failed send throws (the event is unchanged).
 async function moveWarMessage(client, config, event) {
   const regs = await listRegistrations(event._id);
-  const channel = await client.channels.fetch(config.announceChannelId);
+  const channel = await client.channels.fetch(warService.announceChannelOf(config, event));
   const msg = await channel.send(v2Create(warPayload(event, regs, config, channel.guild)));
   let swapped = false;
   try {

@@ -75,6 +75,29 @@ describe('computeScrimCycle', () => {
   });
 });
 
+describe('announceChannelOf', () => {
+  const config = { announceChannelId: 'c-war', scrimChannelId: 'c-scrim' };
+  const war = { title: 'Bang chiến T7 20:00 (12/12)' };
+  const scrim = { title: 'Scrim T5 20:30 (10/12)' };
+  it('a scrim goes to its own channel, a war to the announce channel', () => {
+    assert.equal(warService.announceChannelOf(config, 'war'), 'c-war');
+    assert.equal(warService.announceChannelOf(config, 'scrim'), 'c-scrim');
+    assert.equal(warService.announceChannelOf(config, war), 'c-war');
+    assert.equal(warService.announceChannelOf(config, scrim), 'c-scrim');
+  });
+  it('no scrim channel (or no config) falls back to the announce channel / null', () => {
+    assert.equal(warService.announceChannelOf({ announceChannelId: 'c-war' }, scrim), 'c-war');
+    assert.equal(warService.announceChannelOf({ scrimChannelId: 'c-scrim' }, 'war'), null);
+    assert.equal(warService.announceChannelOf(null, scrim), null);
+  });
+  it('canMoveMessage compares the event with its own kind of channel', () => {
+    const moved = { title: scrim.title, channelId: 'c-war', messageId: 'm', status: 'open' };
+    assert.equal(warService.canMoveMessage(moved, config), true, 'a scrim posted in the war channel is moved to c-scrim');
+    moved.channelId = 'c-scrim';
+    assert.equal(warService.canMoveMessage(moved, config), false);
+  });
+});
+
 describe('scheduler creates the scrim', () => {
   let config;
   let created;

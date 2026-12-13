@@ -50,6 +50,7 @@ async function showCreateModal(interaction, config, kind = 'war') {
 // the current announce channel (open/locked event) a button offers to move it.
 function existingWeekReply(event, config) {
   const link = warService.messageLink(event);
+  const channelId = warService.announceChannelOf(config, event);
   const reply = {
     content:
       event.status === 'done'
@@ -58,7 +59,7 @@ function existingWeekReply(event, config) {
   };
   if (canMove(event, config)) {
     reply.content += `
-Bài đang ở <#${event.channelId}>, kênh thông báo hiện tại là <#${config.announceChannelId}>.`;
+Bài đang ở <#${event.channelId}>, kênh thông báo hiện tại là <#${channelId}>.`;
     reply.components = [
       new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(`adm:move:${event._id}`).setLabel('📌 Chuyển bài sang kênh mới').setStyle(ButtonStyle.Primary)),
     ];
@@ -72,7 +73,8 @@ const canMove = warService.canMoveMessage;
 async function onCreateSubmit(interaction, config, kind = 'war') {
   const scrim = kind === 'scrim';
   if (scrim && !(config.schedule.scrim && config.schedule.scrim.enabled)) return interaction.editReply('⚠️ Scrim đang tắt. Bật ở ⚙️ Cài đặt trước.');
-  if (!config.announceChannelId) return interaction.editReply('⚠️ Chưa chọn kênh thông báo. Dùng lệnh /setup trước.');
+  const channelId = warService.announceChannelOf(config, kind);
+  if (!channelId) return interaction.editReply('⚠️ Chưa chọn kênh thông báo. Dùng lệnh /setup trước.');
   const now = new Date();
   const cycle = scrim ? warService.computeScrimCycle(config.schedule.scrim, now) : warService.computeCycle(config.schedule, now);
   const { warStart: startAt } = cycle;
@@ -116,7 +118,7 @@ async function onCreateSubmit(interaction, config, kind = 'war') {
     console.error('[admin] post war message:', err.message);
     logEvent('admin', 'create', { ...ixCtx(interaction), kind, result: 'error', stage: 'post', eid: String(event._id), err });
     return interaction.editReply(
-      `❌ Không đăng được thông báo vào <#${config.announceChannelId}>. Kiểm tra quyền của bot (Xem kênh, Gửi tin nhắn, Nhúng liên kết).`
+      `❌ Không đăng được thông báo vào <#${channelId}>. Kiểm tra quyền của bot (Xem kênh, Gửi tin nhắn, Nhúng liên kết).`
     );
   }
 }
@@ -134,16 +136,17 @@ async function onMove(interaction, config, eventId) {
   const done = async (content) => interaction.editReply(fromSetup ? await setupView(interaction, config, content) : { content, components: [] });
   const event = await warService.getEvent(eventId);
   if (!event || event.guildId !== interaction.guildId) return done('Bang chiến không tồn tại hoặc đã bị xoá.');
-  if (!config.announceChannelId) return done('⚠️ Chưa chọn kênh thông báo. Dùng lệnh /setup trước.');
+  const channelId = warService.announceChannelOf(config, event);
+  if (!channelId) return done('⚠️ Chưa chọn kênh thông báo. Dùng lệnh /setup trước.');
   if (event.status !== 'open' && event.status !== 'locked') return done(`Bang chiến **${event.title}** đang ở trạng thái "${warService.STATUS_LABELS[event.status]}", không chuyển bài được.`);
-  if (!event.messageId || event.channelId === config.announceChannelId) return done(`Bài **${event.title}** đã ở <#${config.announceChannelId}>: ${warService.messageLink(event)}`);
+  if (!event.messageId || event.channelId === channelId) return done(`Bài **${event.title}** đã ở <#${channelId}>: ${warService.messageLink(event)}`);
   let result;
   try {
     result = await moveWarMessage(interaction.client, config, event);
   } catch (err) {
     console.error('[admin] move war message:', err.message);
     logEvent('admin', 'move', { ...ixCtx(interaction), eid: String(eventId), result: 'error', err });
-    return done(`❌ Không đăng được bài vào <#${config.announceChannelId}>. Kiểm tra quyền của bot (Xem kênh, Gửi tin nhắn, Nhúng liên kết). Bài cũ giữ nguyên.`);
+    return done(`❌ Không đăng được bài vào <#${channelId}>. Kiểm tra quyền của bot (Xem kênh, Gửi tin nhắn, Nhúng liên kết). Bài cũ giữ nguyên.`);
   }
   logEvent('admin', 'move', { ...ixCtx(interaction), eid: String(eventId), result: result.moved ? 'moved' : 'noop', oldDelete: result.oldDelete, fromSetup });
   if (!result.moved) return done('Bài vừa được chuyển hoặc bang chiến vừa đổi trạng thái, không làm gì thêm.');
@@ -151,7 +154,7 @@ async function onMove(interaction, config, eventId) {
   const oldLink = `https://discord.com/channels/${event.guildId}/${event.channelId}/${event.messageId}`;
   const note = result.oldDelete === 'failed' ? `
 ⚠️ Chưa xoá được bài cũ ở <#${event.channelId}> (thiếu quyền?). Xoá tay: ${oldLink}` : '';
-  return done(`✅ Đã chuyển **${event.title}** sang <#${config.announceChannelId}>: ${warService.messageLink(result.event)}. Đăng ký giữ nguyên.${note}`);
+  return done(`✅ Đã chuyển **${event.title}** sang <#${channelId}>: ${warService.messageLink(result.event)}. Đăng ký giữ nguyên.${note}`);
 }
 
 // `eventId` = the event the clicked dashboard block belongs to (a scrim and a war may both be open). Without it (an old
@@ -303,7 +306,7 @@ async function sendReminder(interaction, config, event, grouped, only = false) {
       const at = claim.at ? ` lúc ${discordTs(new Date(claim.at), 'R')}` : '';
       return answer(interaction, buildUnregNotice(`⏳ Vừa nhắc${at}, đợi ${REMIND_COOLDOWN_MIN} phút.`));
     }
-    const channelId = config.announceChannelId || event.channelId;
+    const channelId = warService.announceChannelOf(config, event) || event.channelId;
     const link = warService.messageLink(event);
     const header = `📣 **${event.title}** — nhắc đăng ký (hạn ${discordTs(new Date(event.deadlineAt), 'R')}).${link ? ` Đăng ký tại: ${link}` : ''}
 Chưa đăng ký:`;

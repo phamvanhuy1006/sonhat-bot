@@ -105,7 +105,7 @@ async function publishNow(interaction, eventId, confirmed, reply, link) {
   const { url, note } = link;
   const wasPublished = stored.status === 'published';
   const wasOpen = stored.status === 'open';
-  const channelId = config.announceChannelId || stored.channelId;
+  const channelId = warService.announceChannelOf(config, stored) || stored.channelId;
   try {
     const channel = await interaction.client.channels.fetch(channelId);
     await channel.send(buildLineupLinkMessage(stored, config, { url, note }));

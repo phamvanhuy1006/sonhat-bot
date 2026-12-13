@@ -47,7 +47,7 @@ function buildSettingsModal(config, styles) {
 // scrim = the weekly scrim: same form, its own title.
 function buildCreateModal(values) {
   return new ModalBuilder()
-    .setCustomId('adm:createModal')
+    .setCustomId(values.scrim ? 'adm:scrim' : 'adm:createModal')
     .setTitle(values.scrim ? 'Tạo scrim' : 'Tạo bang chiến')
     .addLabelComponents(
       textField('deadline', 'Hạn chốt đăng ký (dd/mm HH:mm)', {

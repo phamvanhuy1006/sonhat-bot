@@ -38,7 +38,7 @@ function countsLine(regs) {
 // The match time is fixed by the guild schedule (earliest start in the future); the admin only picks the deadline.
 async function showCreateModal(interaction, config, kind = 'war') {
   const scrim = kind === 'scrim';
-  if (scrim && !(config.schedule.scrim && config.schedule.scrim.enabled)) return interaction.editReply('⚠️ Scrim đang tắt. Bật ở ⚙️ Cài đặt trước.');
+  if (scrim && !(config.schedule.scrim && config.schedule.scrim.enabled)) return interaction.reply(eph('⚠️ Scrim đang tắt. Bật ở ⚙️ Cài đặt trước.'));
   const schedule = scrim ? config.schedule.scrim : config.schedule;
   const { warStart, deadline } = scrim ? warService.computeScrimCycle(schedule, new Date()) : warService.computeCycle(schedule, new Date());
   return interaction.showModal(
@@ -407,7 +407,7 @@ async function onOffDone(interaction, rosterId) {
 
 async function handle(interaction, parts) {
   const action = parts[1];
-  const opensModal = action === 'create' || action === 'settings' || action === 'offcfg' || action === 'gameup' || action === 'gameadd' || action === 'gameuid' || action === 'rimp';
+  const opensModal = action === 'create' || action === 'scrimModal' || action === 'settings' || action === 'offcfg' || action === 'gameup' || action === 'gameadd' || action === 'gameuid' || action === 'rimp';
   // Buttons inside the ephemeral unreg list edit it in place; everything else opens a new ephemeral reply.
   const inPlace = action === 'grenpair' || action === 'grenold' || action === 'grennew' || action === 'grenok' || (action === 'gren' && parts[2] === 'r') || action === 'gmapsug' || action === 'gmapg' || action === 'gmapu' || action === 'gmapdel' || action === 'gmapp' || action === 'gmapm' || action === 'gmaps' || (action === 'gmap' && (parts[2] === 'r' || parts[2] === 'g')) || action === 'unregping' || action === 'unregok' || action === 'move' || action === 'depok' || action === 'offok' || (action === 'unreg' && parts[2] === 'r') || action === 'rimpok' || action === 'rimpno';
   if (inPlace) await interaction.deferUpdate();

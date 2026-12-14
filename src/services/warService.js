@@ -54,6 +54,13 @@ function announceChannelOf(config, kindOrEvent) {
   return (config && config.announceChannelId) || null;
 }
 
+// Roles allowed to register for a kind ('war' | 'scrim' | an event). Empty = no restriction: everybody.
+function eligibleRoleIdsOf(config, kindOrEvent) {
+  const kind = typeof kindOrEvent === 'string' ? kindOrEvent : kindOf(kindOrEvent);
+  const ids = kind === 'scrim' ? config && config.scrimRoleIds : config && config.warRoleIds;
+  return Array.isArray(ids) ? ids.filter(Boolean) : [];
+}
+
 // Reminder time for an event, or null when off or already past (avoid pinging right after posting).
 function remindAtFor(deadlineAt, remindBeforeHours, now) {
   if (!(remindBeforeHours > 0)) return null;
@@ -337,6 +344,7 @@ module.exports = {
   isScrim,
   kindOf,
   announceChannelOf,
+  eligibleRoleIdsOf,
   SCRIM_DUPLICATE_WINDOW,
   DUPLICATE_WINDOW,
   remindAtFor,

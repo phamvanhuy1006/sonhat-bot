@@ -80,7 +80,7 @@ describe('the /setup 🎉 Sự kiện sub-view', () => {
     const last = main.components.at(-1).toJSON().components;
     assert.deepEqual(last.map((c) => c.custom_id), ['setup:postall', 'setup:featview', 'setup:advview']);
     assertMessage(main);
-    const ids = (cfg) => buildSetupView(cfg, null, { view: 'adv' }).components[1].toJSON().components; // 0 = the scrim channel select
+    const ids = (cfg) => buildSetupView(cfg, null, { view: 'adv' }).components[3].toJSON().components; // rows 0-2 = war roles / scrim roles / scrim channel
     const on = ids({ ...config, features: { events: true } });
     assert.equal(on.find((c) => c.custom_id === 'setup:evview').label, '🎉 Sự kiện');
     assert.ok(!ids({ ...config, features: { events: false } }).some((c) => c.custom_id === 'setup:evview'));

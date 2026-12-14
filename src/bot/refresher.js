@@ -55,7 +55,8 @@ const panelFlights = new Map(); // guildId -> in-flight dashboard refresh
 // The war message of an event as a V2 payload (live counts, "chưa đăng ký" when the member cache is complete).
 function warPayload(event, regs, config, guild) {
   const styles = resolveClassStyles(guild, config.classes, config.classEmojis);
-  return buildWarMessage(event, regs, config, styles, { unregistered: unregisteredCount(guild, config, regs) });
+  const roleIds = warService.eligibleRoleIdsOf(config, event);
+  return buildWarMessage(event, regs, config, styles, { unregistered: unregisteredCount(guild, config, regs, undefined, roleIds) });
 }
 
 // Re-draws the war message of one event (an old embed message is converted into a V2 message in place), serialized per
@@ -200,7 +201,8 @@ async function buildPanelFor(guild, config) {
   const cards = await Promise.all(
     events.map(async (event) => {
       const regs = await listRegistrations(event._id);
-      return { kind: warService.kindOf(event), event, regs, stats: eventStats(event, regs, config, { unregistered: unregisteredCount(guild, config, regs, infos) }) };
+      const roleIds = warService.eligibleRoleIdsOf(config, event);
+      return { kind: warService.kindOf(event), event, regs, stats: eventStats(event, regs, config, { unregistered: unregisteredCount(guild, config, regs, infos, roleIds) }) };
     })
   );
   cards.sort((a, b) => (a.kind === b.kind ? new Date(a.event.startAt) - new Date(b.event.startAt) : a.kind === 'scrim' ? -1 : 1));

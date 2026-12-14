@@ -84,6 +84,21 @@ describe('unregistered grouping', () => {
     const g = roster.groupUnregistered(infos([fakeMember(1), fakeMember(2, { bot: true })]), [], { classes: CLASSES });
     assert.equal(g.total, 1);
   });
+  it('roleIds restricts the list to holders of any role allowed for that kind', () => {
+    const RA = role('r-a', 'A');
+    const RB = role('r-b', 'B');
+    const list = infos([
+      fakeMember(1, { roles: [MEMBER, cls('Tố Vấn'), RA] }),
+      fakeMember(2, { roles: [MEMBER, cls('Tố Vấn'), RB] }),
+      fakeMember(3, { roles: [MEMBER, cls('Tố Vấn')] }),
+    ]);
+    assert.equal(roster.groupUnregistered(list, [], cfg, ['r-a']).total, 1);
+    assert.equal(roster.groupUnregistered(list, [], cfg, ['r-a', 'r-b']).total, 2);
+    assert.equal(roster.groupUnregistered(list, [], cfg, []).total, 3, 'empty = no extra restriction');
+    assert.equal(roster.tracked(list, cfg, ['r-a', 'r-b']).length, 2);
+    const v = assertV2Message(buildUnregView({ _id: EID, title: 'Bang chiến T7', status: 'open' }, roster.groupUnregistered(list, [], cfg, ['r-a', 'r-b']), { memberRoleId: MEMBER_ROLE, roleIds: ['r-a', 'r-b'], trackedCount: 2 }));
+    assert.match(v.texts[0], /\*\*2\*\* người có role <@&r-a> <@&r-b> chưa bấm/);
+  });
   const EV = { _id: EID, title: 'Bang chiến T7', status: 'open', deadlineAt: new Date('2026-10-10T11:00:00Z') };
   const peopleOf = (n, name = (k) => `Người ${k}`) => infos(Array.from({ length: n }, (_, k) => fakeMember(k + 1, { roles: [MEMBER, cls(CLASSES[k % 3])], name: name(k + 1) })));
   const ids = (a) => new Set(a.map((n) => sid(n)));

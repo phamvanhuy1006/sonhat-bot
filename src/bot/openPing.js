@@ -5,22 +5,30 @@ const warService = require('../services/warService');
 const { discordTs } = require('../utils/time');
 const { logEvent } = require('../eventLog');
 
-// -> the message payload.
-function buildOpenPing(event, roleId) {
+// -> the message payload. `roleIds` = the roles to tag (a single id is accepted too).
+function buildOpenPing(event, roleIds) {
+  const ids = [].concat(roleIds);
   const link = warService.messageLink(event);
   const title = String(event.title || '').replace(/[*_`~|>]/g, '').slice(0, 100);
-  const content = `<@&${roleId}> 📢 Mở báo danh **${title}**\nBấm ✅ Tham gia hoặc ❌ Vắng ở bài trên, chốt ${discordTs(new Date(event.deadlineAt), 'R')}.${link ? `\n${link}` : ''}`;
-  return { content, allowedMentions: { roles: [roleId] } };
+  const content = `${ids.map((id) => `<@&${id}>`).join(' ')} 📢 Mở báo danh **${title}**\nBấm ✅ Tham gia hoặc ❌ Vắng ở bài trên, chốt ${discordTs(new Date(event.deadlineAt), 'R')}.${link ? `\n${link}` : ''}`;
+  return { content, allowedMentions: { roles: ids } };
+}
+
+// The roles to tag: the ones allowed to register for this kind, else the member role.
+function openPingRoleIds(config, event) {
+  const eligible = warService.eligibleRoleIdsOf(config, event);
+  if (eligible.length) return eligible;
+  return config && config.memberRoleId ? [config.memberRoleId] : [];
 }
 
 // -> true when the ping went out. `event` = the posted war (channelId / messageId set).
 async function sendOpenPing(client, config, event) {
-  const roleId = config && config.memberRoleId;
-  if (!config || !config.schedule || !config.schedule.openPing || !roleId || !event) return false;
+  const roleIds = openPingRoleIds(config, event);
+  if (!config || !config.schedule || !config.schedule.openPing || !roleIds.length || !event) return false;
   try {
     if (!(await warService.claimOpenPing(event._id))) return false; // already pinged (a retry / restart)
     const channel = await client.channels.fetch(event.channelId || warService.announceChannelOf(config, event));
-    await channel.send(buildOpenPing(event, roleId));
+    await channel.send(buildOpenPing(event, roleIds));
     logEvent('sched', 'open_ping', { result: 'sent', eid: String(event._id), guild: event.guildId });
     return true;
   } catch (err) {

@@ -246,6 +246,26 @@ describe('scheduler.tick – reminders', () => {
     await tick(client, NOW);
     assert.equal(client.sent.length, 0);
   });
+  it('a role-restricted kind: only members holding one of the registration roles (and the member role, when set) are pinged', async () => {
+    stubs.findDueReminders = async () => [event];
+    stubs.claimReminder = async () => true;
+    stubs.getConfig = async () => ({ announceChannelId: 'chan', memberRoleId: 'role-member', warRoleIds: ['r-a'] });
+    const client = makeClient({ members: [member(1, ['role-member', 'r-a']), member(2, ['role-member', 'r-b']), member(3, ['r-a']), member(4, ['role-member'])] });
+    await tick(client, NOW);
+    assert.equal(client.sent.length, 1);
+    assert.ok(client.sent[0].content.includes(`<@${sid(1)}>`), 'member role + an allowed role');
+    for (const n of [2, 3, 4]) assert.ok(!client.sent[0].content.includes(`<@${sid(n)}>`), `should not ping ${n}`);
+  });
+  it('without a member role, the registration roles alone decide who is pinged, per kind', async () => {
+    stubs.findDueReminders = async () => [{ ...event, title: 'Scrim T5 20:30 (10/12)' }];
+    stubs.claimReminder = async () => true;
+    stubs.getConfig = async () => ({ announceChannelId: 'chan', memberRoleId: null, warRoleIds: ['r-a'], scrimRoleIds: ['r-b'] });
+    const client = makeClient({ members: [member(1, ['r-a']), member(2, ['r-b']), member(3, [])] });
+    await tick(client, NOW);
+    assert.equal(client.sent.length, 1);
+    assert.ok(client.sent[0].content.includes(`<@${sid(2)}>`), 'the scrim list applies, not the war one');
+    for (const n of [1, 3]) assert.ok(!client.sent[0].content.includes(`<@${sid(n)}>`), `should not ping ${n}`);
+  });
   it('no member role configured -> header only, no pings', async () => {
     stubs.findDueReminders = async () => [event];
     stubs.claimReminder = async () => true;

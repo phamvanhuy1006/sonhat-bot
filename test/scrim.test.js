@@ -98,6 +98,23 @@ describe('announceChannelOf', () => {
   });
 });
 
+describe('eligibleRoleIdsOf', () => {
+  const config = { warRoleIds: ['r-a'], scrimRoleIds: ['r-a', 'r-b'] };
+  const war = { title: 'Bang chiến T7 20:00 (12/12)' };
+  const scrim = { title: 'Scrim T5 20:30 (10/12)' };
+  it('war and scrim keep their own lists; an event picks its kind', () => {
+    assert.deepEqual(warService.eligibleRoleIdsOf(config, 'war'), ['r-a']);
+    assert.deepEqual(warService.eligibleRoleIdsOf(config, 'scrim'), ['r-a', 'r-b']);
+    assert.deepEqual(warService.eligibleRoleIdsOf(config, war), ['r-a']);
+    assert.deepEqual(warService.eligibleRoleIdsOf(config, scrim), ['r-a', 'r-b']);
+  });
+  it('an untouched list (or no config) means no restriction', () => {
+    assert.deepEqual(warService.eligibleRoleIdsOf({}, war), []);
+    assert.deepEqual(warService.eligibleRoleIdsOf({ scrimRoleIds: [] }, scrim), []);
+    assert.deepEqual(warService.eligibleRoleIdsOf(null, 'scrim'), []);
+  });
+});
+
 describe('scheduler creates the scrim', () => {
   let config;
   let created;

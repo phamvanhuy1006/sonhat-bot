@@ -186,8 +186,12 @@ function newSettings(guildId) {
 // The field rules the old schema enforced on every write. -> error message or null.
 const EMOJI_TOKEN = /^([A-Za-z0-9_]{2,32}|none)$/;
 const intIn = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
+const ROLE_LIST_MAX = 10; // one role select holds 10 options
 function invalidPatch(patch) {
   const has = (k) => Object.prototype.hasOwnProperty.call(patch, k);
+  for (const k of ['warRoleIds', 'scrimRoleIds']) {
+    if (has(k) && (!Array.isArray(patch[k]) || patch[k].length > ROLE_LIST_MAX || patch[k].some((id) => typeof id !== 'string' || !id))) return k;
+  }
   if (has('groupCount') && !intIn(patch.groupCount, 1, MAX_GROUPS)) return 'groupCount';
   if (has('rosterTarget') && !intIn(patch.rosterTarget, 1, defaults.officialCap)) return 'rosterTarget';
   if (has('offWarnDays') && !intIn(patch.offWarnDays, 0, 60)) return 'offWarnDays';
@@ -248,6 +252,8 @@ function defaultConfig(guildId) {
     panelMessageId: null,
     adminRoleIds: [],
     memberRoleId: null,
+    warRoleIds: [], // roles allowed to register for a war (empty = everybody)
+    scrimRoleIds: [], // roles allowed to register for a scrim (empty = everybody)
     classes: normalizeConfig({ classes: [...defaults.classes] }).classes,
     classEmojis: [],
     gnChannelId: null,

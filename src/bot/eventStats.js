@@ -5,23 +5,27 @@ const { layoutOf, partyCount } = require('../services/teamService');
 const { memberInfo, groupUnregistered, tracked } = require('../services/rosterService');
 const { isComplete } = require('./memberCache');
 
-// Plain infos of the cached members when the member role is set and the cache is known to be complete, else null (a partial
-// cache would show a wrong number).
+// Plain infos of the cached members when the guild tracks people by role (member role or a registration role) and the cache is
+// known to be complete, else null (a partial cache would show a wrong number).
 function completeInfos(guild, config) {
-  if (!config || !config.memberRoleId || !guild || !guild.members || !guild.members.cache || !isComplete(guild)) return null;
+  if (!config || !guild || !guild.members || !guild.members.cache || !isComplete(guild)) return null;
+  const trackedRoles = [config.memberRoleId, ...(config.warRoleIds || []), ...(config.scrimRoleIds || [])].filter(Boolean);
+  if (!trackedRoles.length) return null;
   return [...guild.members.cache.values()].map(memberInfo);
 }
 
 // True when the member role is set, the cache is complete and nobody (bots aside) holds the role: nothing to count or remind.
 function roleIsEmpty(guild, config, infos = completeInfos(guild, config)) {
+  if (!config || !config.memberRoleId) return false;
   return infos !== null && tracked(infos, config).length === 0;
 }
 
-// Members with the member role who have not registered; null when it cannot be known (no member role, the member cache is not
-// known to be complete, or the role has no member at all: a count of 0 there would only look like "everybody registered").
-function unregisteredCount(guild, config, regs, infos = completeInfos(guild, config)) {
-  if (!infos || tracked(infos, config).length === 0) return null;
-  return groupUnregistered(infos, regs.map((r) => r.discordId), config).total;
+// Members who may register for the event and have not; null when it cannot be known (no tracked role, the member cache is not
+// known to be complete, or nobody may register: a count of 0 there would only look like "everybody registered").
+// `roleIds` = roles allowed to register for this event (empty = only the member role).
+function unregisteredCount(guild, config, regs, infos = completeInfos(guild, config), roleIds = []) {
+  if (!infos || tracked(infos, config, roleIds).length === 0) return null;
+  return groupUnregistered(infos, regs.map((r) => r.discordId), config, roleIds).total;
 }
 
 // 10-cell bar: ▰▰▱▱▱▱▱▱▱▱ (at least one ▰ when value > 0)

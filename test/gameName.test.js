@@ -120,7 +120,7 @@ describe('the persistent panel', () => {
     assert.deepEqual(rows[1].components.map((c) => [c.custom_id, !!c.disabled]), [['setup:gnpost', true], ['setup:main', false]]);
     const set = buildSetupView({ ...cfg, gnChannelId: '123456789012345678' }, null, { view: 'gn' });
     assert.ok(!assertMessage(set).rows[1].components[0].disabled);
-    assert.ok(buildSetupView(cfg, null, { view: 'adv' }).components[1].toJSON().components.some((c) => c.custom_id === 'setup:gnview'), '🎮 is always in ⚙️ Nâng cao');
+    assert.ok(buildSetupView(cfg, null, { view: 'adv' }).components[3].toJSON().components.some((c) => c.custom_id === 'setup:gnview'), '🎮 is always in ⚙️ Nâng cao');
   });
   it('postOrUpdateGnPanel: posts once and stores the ids, edits in place, re-posts when deleted, moves (and removes the old one) on a channel change', async () => {
     const { postOrUpdateGnPanel } = require('../src/bot/gnPanel');

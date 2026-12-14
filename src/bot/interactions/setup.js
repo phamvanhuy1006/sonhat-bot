@@ -51,7 +51,7 @@ async function setupView(interaction, config, note, view = null) {
   return buildSetupView(config, note, { guild, memberCount, moveEvent, botRoleIds });
 }
 
-// setup:announce | setup:admin | setup:roles | setup:member | setup:postall (📌 Đăng tất cả) | setup:featview | setup:features (the 🧩 Tính năng select) | setup:advview | setup:scrimchan (⚙️ Nâng cao: the scrim channel) | setup:post | setup:gnview | setup:main | setup:gnchan | setup:gnpost
+// setup:announce | setup:admin | setup:roles | setup:member | setup:postall (📌 Đăng tất cả) | setup:featview | setup:features (the 🧩 Tính năng select) | setup:advview | setup:warroles | setup:scrimroles | setup:scrimchan (⚙️ Nâng cao: who may register and the scrim channel) | setup:post | setup:gnview | setup:main | setup:gnchan | setup:gnpost
 // | setup:gateview | setup:gatechan | setup:gateadmin | setup:gatestranger | setup:gateguestrole | setup:gatetoggle | setup:gateauto | setup:gatepost | setup:gatewelcome (+ modal gatewelcomeModal) (the 🚪 Cổng vào sub-view)
 // | setup:mbview | setup:mbchan | setup:mbinbox | setup:mbpost (the 📮 Hòm thư sub-view) | setup:evview | setup:evchan | setup:evadmin | setup:evpost (the 🎉 Sự kiện sub-view)
 // (all admin-gated: the member side of the name link is gn:*, see ./gameName)
@@ -83,6 +83,14 @@ async function handle(interaction, parts) {
       config = await updateConfig(interaction.guildId, { scrimChannelId: values[0] || null });
       logEvent('setup', 'channel_set', { ...ixCtx(interaction), select: 'scrimchan', set: Boolean(values[0]) });
       break;
+    case 'warroles':
+    case 'scrimroles': {
+      view = 'adv';
+      const roleIds = [...new Set(values)];
+      config = await updateConfig(interaction.guildId, parts[1] === 'warroles' ? { warRoleIds: roleIds } : { scrimRoleIds: roleIds });
+      logEvent('setup', 'role_set', { ...ixCtx(interaction), select: parts[1], count: roleIds.length });
+      break;
+    }
     case 'roles':
       config = await updateConfig(interaction.guildId, { adminRoleIds: values });
       logEvent('setup', 'channel_set', { ...ixCtx(interaction), select: 'roles', count: values.length });

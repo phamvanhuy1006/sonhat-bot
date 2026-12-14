@@ -77,16 +77,25 @@ async function whereOn(events, key) {
   return kept;
 }
 
-// Member ids with the member role who have not registered ; null if members cannot be fetched.
+// Member ids who have not registered and may register for this event: the member role (when set) AND one of the roles the kind
+// allows (when the guild restricted registration). null if members cannot be fetched.
 let fallbackErr = null; // why the last missingMemberIds returned null (for the sched.remind line)
-async function missingMemberIds(client, event, roleId) {
+async function missingMemberIds(client, event, memberRoleId, eligibleRoleIds) {
   fallbackErr = null;
   try {
     const guild = await client.guilds.fetch(event.guildId);
     const { complete, members, error } = await ensureMembers(guild, { force: true });
     if (!complete) throw error;
     const registered = new Set((await listRegistrations(event._id)).map((r) => r.discordId));
-    return members.filter((m) => !m.user.bot && m.roles.cache.has(roleId) && !registered.has(m.id)).map((m) => m.id);
+    return members
+      .filter(
+        (m) =>
+          !m.user.bot &&
+          (!memberRoleId || m.roles.cache.has(memberRoleId)) &&
+          (!eligibleRoleIds.length || eligibleRoleIds.some((id) => m.roles.cache.has(id))) &&
+          !registered.has(m.id)
+      )
+      .map((m) => m.id);
   } catch (err) {
     console.warn(`[scheduler] cannot fetch members of ${event.guildId} (Server Members Intent on?):`, err.message);
     fallbackErr = err;
@@ -105,12 +114,14 @@ async function sendReminder(client, event) {
   const link = warService.messageLink(event);
   const header = `⏰ **${event.title}** sắp hết hạn đăng ký (${discordTs(new Date(event.deadlineAt), 'R')}).${link ? ` Đăng ký tại: ${link}` : ''}`;
 
-  const roleId = config && config.memberRoleId;
-  const ids = roleId ? await missingMemberIds(client, event, roleId) : null;
+  const memberRoleId = config && config.memberRoleId;
+  const eligibleRoleIds = warService.eligibleRoleIdsOf(config, event);
+  const tracked = Boolean(memberRoleId || eligibleRoleIds.length);
+  const ids = tracked ? await missingMemberIds(client, event, memberRoleId, eligibleRoleIds) : null;
   if (ids === null) {
     await channel.send({ content: header, allowedMentions: { parse: [] } });
-    // no mentions: the member role is not set, or the member list could not be fetched
-    logEvent('sched', 'remind', { eid: String(event._id), guild: event.guildId, fallback: true, reason: roleId ? 'members_unavailable' : 'no_member_role', err: (roleId && fallbackErr) || undefined, lvl: 'warn' }); // without a role missingMemberIds never ran: fallbackErr would be stale
+    // no mentions: no role to track, or the member list could not be fetched
+    logEvent('sched', 'remind', { eid: String(event._id), guild: event.guildId, fallback: true, reason: tracked ? 'members_unavailable' : 'no_roles', err: (tracked && fallbackErr) || undefined, lvl: 'warn' }); // without a role missingMemberIds never ran: fallbackErr would be stale
     return;
   }
   if (ids.length === 0) {

@@ -451,18 +451,25 @@ describe('/setup 🧩 Tính năng sub-view', () => {
 
 describe('/setup ⚙️ Nâng cao sub-view', () => {
   const ids = (config) => assertMessage(buildSetupView(config, null, { view: 'adv' })).rows;
-  const buttons = (config) => ids(config)[1].components; // row 0 = the scrim channel select
+  const buttons = (config) => ids(config)[3].components; // rows 0-2 = war roles / scrim roles / scrim channel
 
-  it('starts with the scrim channel select (empty = the announce channel)', () => {
-    const rows = ids(cfg({ features: ALL_OFF, scrimChannelId: 'c-scrim' }));
-    assert.deepEqual(rows[0].components.map((c) => c.custom_id), ['setup:scrimchan']);
-    assert.deepEqual(rows[0].components[0].default_values.map((v) => v.id), ['c-scrim']);
-    assert.equal(rows[0].components[0].min_values, 0, 'clearing it goes back to the announce channel');
+  it('starts with the two registration role selects, then the scrim channel select (empty = the announce channel)', () => {
+    const rows = ids(cfg({ features: ALL_OFF, warRoleIds: ['r-a'], scrimRoleIds: ['r-a', 'r-b'], scrimChannelId: 'c-scrim' }));
+    assert.deepEqual(rows.slice(0, 3).map((r) => r.components.map((c) => c.custom_id)), [['setup:warroles'], ['setup:scrimroles'], ['setup:scrimchan']]);
+    assert.deepEqual(rows[0].components[0].default_values.map((v) => v.id), ['r-a']);
+    assert.deepEqual(rows[1].components[0].default_values.map((v) => v.id), ['r-a', 'r-b']);
+    assert.equal(rows[0].components[0].min_values, 0, 'clearing the roles opens the kind to everybody');
+    assert.equal(rows[0].components[0].max_values, 10);
+    assert.deepEqual(rows[2].components[0].default_values.map((v) => v.id), ['c-scrim']);
+    assert.equal(rows[2].components[0].min_values, 0, 'clearing it goes back to the announce channel');
+    const text = buildSetupView(cfg({ warRoleIds: ['r-a'], scrimRoleIds: [] }), null, { view: 'adv' }).content;
+    assert.match(text, /✅ Role tham gia bang chiến: <@&r-a>/);
+    assert.match(text, /⚪ Role tham gia scrim: _mọi người_/);
   });
 
   it('lists 🎮 always, and 📮 / 🎉 / 🚪 / 🎧 only for the enabled features; ↩ Quay lại on its own row', () => {
     const rows = ids(cfg({ features: ALL_OFF }));
-    assert.deepEqual(rows.map((r) => r.components.map((c) => c.custom_id)), [['setup:scrimchan'], ['setup:gnview'], ['setup:main']]);
+    assert.deepEqual(rows.map((r) => r.components.map((c) => c.custom_id)), [['setup:warroles'], ['setup:scrimroles'], ['setup:scrimchan'], ['setup:gnview'], ['setup:main']]);
     assert.deepEqual(buttons(cfg({ features: { ...ALL_OFF, mailbox: true } })).map((c) => c.custom_id), ['setup:gnview', 'setup:mbview']);
     assert.deepEqual(buttons(cfg({ features: { ...ALL_OFF, events: true } })).map((c) => c.custom_id), ['setup:gnview', 'setup:evview']);
     assert.deepEqual(buttons(cfg({ features: { ...ALL_OFF, gate: true } })).map((c) => c.custom_id), ['setup:gnview', 'setup:gateview']);
@@ -470,6 +477,18 @@ describe('/setup ⚙️ Nâng cao sub-view', () => {
     const all = buttons(cfg({ features: ALL_ON }));
     assert.deepEqual(all.map((c) => c.label), ['🎮 Bảng liên kết tên', '📮 Hòm thư', '🎉 Sự kiện', '🚪 Cổng vào', '🎧 Treo voice']);
     assert.ok(all.length <= 5);
+  });
+  it('the role selects save per kind through the handler (deduped)', async () => {
+    store.set(G, cfg({ features: ALL_OFF }));
+    const ix = (values) => ({ guild: { id: G }, guildId: G, client: {}, user: { id: 'a' }, member: { roles: [], permissions: MANAGE }, memberPermissions: MANAGE, values, deferUpdate: async () => {}, editReply: async () => {}, followUp: async () => {} });
+    await realSetupHandle(ix(['r-a', 'r-b', 'r-a']), ['setup', 'warroles']);
+    assert.deepEqual(store.get(G).warRoleIds, ['r-a', 'r-b']);
+    assert.deepEqual(store.get(G).scrimRoleIds, []);
+    await realSetupHandle(ix(['r-b']), ['setup', 'scrimroles']);
+    assert.deepEqual(store.get(G).scrimRoleIds, ['r-b']);
+    assert.deepEqual(store.get(G).warRoleIds, ['r-a', 'r-b'], 'the other kind is untouched');
+    await realSetupHandle(ix([]), ['setup', 'warroles']);
+    assert.deepEqual(store.get(G).warRoleIds, [], 'clearing is saved too');
   });
   it('opens from the main view through the handler, and the existing sub-views are unchanged', async () => {
     store.set(G, cfg({ features: { ...ALL_OFF, gate: true } }));

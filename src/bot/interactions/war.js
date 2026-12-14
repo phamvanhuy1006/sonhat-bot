@@ -40,6 +40,27 @@ const recorded = (event, status, label) =>
 const GN_NUDGE = '🎮 Chọn nhân vật game của bạn để lead xếp đúng người.\n-# Không bắt buộc.';
 // Skipped for a member who is already matched automatically (game names), and shown at most once per war per member.
 const nudged = new Set(); // `${eventId}:${userId}`
+// Role ids of the member: a GuildMemberRoleManager in Discord, a plain array in tests; null when the interaction has no member.
+function roleIdsOf(member) {
+  const roles = member && member.roles;
+  if (!roles) return null;
+  if (Array.isArray(roles)) return roles;
+  if (roles.cache) return [...roles.cache.keys()];
+  return null;
+}
+
+// A guild may restrict registration to some roles (per kind: war / scrim). Empty list = everybody.
+function isEligible(member, config, event) {
+  const allowed = warService.eligibleRoleIdsOf(config, event);
+  if (!allowed.length) return true;
+  const mine = roleIdsOf(member);
+  return Boolean(mine && allowed.some((id) => mine.includes(id)));
+}
+
+const roleRefusal = (event, roleIds) =>
+  `🔒 ${warService.kindOf(event) === 'scrim' ? 'Scrim' : 'Bang chiến'} này chỉ dành cho ${roleIds.map((id) => `<@&${id}>`).join(' ')}. Bạn chưa có role phù hợp nên chưa đăng ký được.`;
+const roleRefusalPayload = (event, roleIds) => ({ content: roleRefusal(event, roleIds), allowedMentions: { parse: [] } });
+
 // Someone whose linked character left the guild in game cannot register at all (the user's choice, 2026-11-19): nothing is saved.
 const leftGuild = (member) => Boolean(member && member.gameLeftAt);
 const leftRefusal = (gameName) =>
@@ -102,6 +123,10 @@ async function onStatus(interaction, eventId, status) {
     logEvent('war', 'register', { ...ixCtx(interaction), eid: eventId, status, result: 'closed' });
     return interaction.editReply(CLOSED);
   }
+  if (!isEligible(interaction.member, config, event)) {
+    logEvent('war', 'register', { ...ixCtx(interaction), eid: eventId, status, result: 'no_role' });
+    return interaction.editReply(roleRefusalPayload(event, warService.eligibleRoleIdsOf(config, event)));
+  }
   if (leftGuild(member)) {
     logEvent('war', 'register', { ...ixCtx(interaction), eid: eventId, status, result: 'left_guild' });
     return interaction.editReply(leftRefusal(member.gameName));
@@ -160,6 +185,11 @@ async function onClass(interaction, eventId, status) {
 ${RESERVE_GONE}`, components: [] });
     }
     if (!STATUSES.includes(status)) return interaction.editReply({ content: NOT_FOUND, components: [] });
+    const allowedRoleIds = warService.eligibleRoleIdsOf(config, event);
+    if (!isEligible(interaction.member, config, event)) {
+      logEvent('war', 'register', { ...ixCtx(interaction), eid: eventId, status, classFrom: 'asked', result: 'no_role' });
+      return interaction.editReply({ content: `${note}${roleRefusal(event, allowedRoleIds)}`, components: [], allowedMentions: { parse: [] } });
+    }
     if (leftGuild(memberDoc)) {
       logEvent('war', 'register', { ...ixCtx(interaction), eid: eventId, status, classFrom: 'asked', result: 'left_guild' });
       return interaction.editReply({ content: `${note}Đã lưu phái ${classLabel(interaction, config, className)}.\n${leftRefusal(memberDoc.gameName)}`, components: [] });

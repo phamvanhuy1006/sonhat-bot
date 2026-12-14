@@ -38,6 +38,19 @@ describe('openPing', () => {
     assert.ok(content.includes(`https://discord.com/channels/${G}/chan1/msg1`));
     assert.ok(!/@everyone|@here|<@\d/.test(content));
   });
+  it('a role-restricted kind tags the roles allowed to register, not the member role', async () => {
+    const c = config({ warRoleIds: ['r-a', 'r-b'], scrimRoleIds: ['r-s'] });
+    assert.equal(await sendOpenPing(client, c, event), true);
+    const { content, allowedMentions } = sent[0];
+    assert.deepEqual(allowedMentions, { roles: ['r-a', 'r-b'] });
+    assert.ok(content.startsWith(`<@&r-a> <@&r-b> 📢 Mở báo danh`));
+    assert.ok(!content.includes(`<@&${ROLE}>`), 'the member role is not tagged when the kind has its own roles');
+  });
+  it('buildOpenPing accepts the list of roles (each mentioned once)', () => {
+    const { content, allowedMentions } = buildOpenPing({ ...event, title: 'Scrim T5', messageId: null }, ['r-a', 'r-b']);
+    assert.ok(content.startsWith('<@&r-a> <@&r-b> 📢'));
+    assert.deepEqual(allowedMentions, { roles: ['r-a', 'r-b'] });
+  });
   it('never twice: the claim is in the database, so a retry or a restart does not ping again', async () => {
     assert.equal(await sendOpenPing(client, config(), event), true);
     assert.equal(await sendOpenPing(client, config(), event), false);

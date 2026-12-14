@@ -233,9 +233,10 @@ async function inGameIds(guildId, infos) {
 
 async function unregisteredOf(interaction, config, event) {
   const [{ infos, complete }, regs] = await Promise.all([memberInfos(interaction.guild), listRegistrations(event._id)]);
-  const grouped = groupUnregistered(infos, regs.map((r) => r.discordId), config);
+  const roleIds = warService.eligibleRoleIdsOf(config, event);
+  const grouped = groupUnregistered(infos, regs.map((r) => r.discordId), config, roleIds);
   const game = await inGameIds(interaction.guildId, infos);
-  return { ...grouped, complete, trackedCount: tracked(infos, config).length, inGame: game && game.ids, gameNames: game && game.names };
+  return { ...grouped, roleIds, complete, trackedCount: tracked(infos, config, roleIds).length, inGame: game && game.ids, gameNames: game && game.names };
 }
 
 const viewOpts = (interaction, config, grouped, extra = {}) => ({
@@ -245,14 +246,15 @@ const viewOpts = (interaction, config, grouped, extra = {}) => ({
   gameNames: grouped.gameNames,
   trackedCount: grouped.trackedCount,
   memberRoleId: config.memberRoleId,
+  roleIds: grouped.roleIds || [],
   ...extra,
 });
 
 // adm:unreg | adm:unreg:r (refresh/cancel, edits the list in place)
 async function onUnreg(interaction, config, inPlace = false) {
-  if (!config.memberRoleId) return answer(interaction, buildUnregNotice(NO_ROLE, { back: false }), inPlace);
   const event = await warService.getCurrentEvent(interaction.guildId);
   if (!event) return answer(interaction, buildUnregNotice(NO_EVENT, { back: false }), inPlace);
+  if (!config.memberRoleId && !warService.eligibleRoleIdsOf(config, event).length) return answer(interaction, buildUnregNotice(NO_ROLE, { back: false }), inPlace);
   const grouped = await unregisteredOf(interaction, config, event);
   const split = grouped.inGame ? splitByGame(grouped, grouped.inGame) : null; // only for the log line
   logEvent('unreg', 'view', {
@@ -271,9 +273,9 @@ async function onUnreg(interaction, config, inPlace = false) {
 // adm:unregping:<eid>[:g] (confirm step) | adm:unregok:<eid>[:g] (send ONE reminder, split by length, users only).
 // ":g" = only the people the bot found in the game roster; without it everybody who has not registered.
 async function onUnregPing(interaction, config, eventId, send, only = false) {
-  if (!config.memberRoleId) return answer(interaction, buildUnregNotice(NO_ROLE, { back: false }));
   const event = await warService.getEvent(eventId);
   if (!event || event.guildId !== interaction.guildId) return answer(interaction, buildUnregNotice('Bang chiến không tồn tại hoặc đã bị xoá.', { back: false }));
+  if (!config.memberRoleId && !warService.eligibleRoleIdsOf(config, event).length) return answer(interaction, buildUnregNotice(NO_ROLE, { back: false }));
   if (!warService.canRegister(event, new Date())) return answer(interaction, buildUnregNotice('Đăng ký đã đóng, không cần nhắc.', { back: false }));
   const grouped = await unregisteredOf(interaction, config, event);
   const target = only ? { ...(grouped.inGame ? splitByGame(grouped, grouped.inGame).inGame : { total: 0, groups: [] }), complete: grouped.complete } : grouped;

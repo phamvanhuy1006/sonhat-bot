@@ -288,9 +288,18 @@ function buildFeaturesSetupView(config, note) {
   };
 }
 
-// The ⚙️ Nâng cao screen (ctx.view === 'adv'): the scrim channel, then the separate-channel sub-views, only those of the enabled
-// features (🎮 is always there).
+// The ⚙️ Nâng cao screen (ctx.view === 'adv'): who may register (roles per kind), the scrim channel, then the separate-channel
+// sub-views, only those of the enabled features (🎮 is always there).
 function buildAdvancedSetupView(config, note, ctx = {}) {
+  const roleSelect = (customId, placeholder, ids) => {
+    const menu = new RoleSelectMenuBuilder().setCustomId(customId).setPlaceholder(placeholder).setMinValues(0).setMaxValues(10);
+    if (ids && ids.length) menu.setDefaultRoles(ids.slice(0, 10));
+    return menu;
+  };
+  const warRoleIds = config.warRoleIds || [];
+  const scrimRoleIds = config.scrimRoleIds || [];
+  const warRoles = roleSelect('setup:warroles', 'Role được tham gia bang chiến (để trống = mọi người)', warRoleIds);
+  const scrimRoles = roleSelect('setup:scrimroles', 'Role được tham gia scrim (để trống = mọi người)', scrimRoleIds);
   const scrimChan = new ChannelSelectMenuBuilder()
     .setCustomId('setup:scrimchan')
     .setPlaceholder('Kênh báo danh scrim (để trống = kênh thông báo)')
@@ -303,8 +312,12 @@ function buildAdvancedSetupView(config, note, ctx = {}) {
   if (isOn(config, 'events')) row.addComponents(button('setup:evview', '🎉 Sự kiện'));
   if (isOn(config, 'gate')) row.addComponents(button('setup:gateview', '🚪 Cổng vào'));
   if (isOn(config, 'voiceHang')) row.addComponents(button('setup:voiceview', '🎧 Treo voice'));
+  const roleLine = (label, ids) => (ids.length ? `✅ ${label}: ${ids.map((id) => `<@&${id}>`).join(' ')}` : `⚪ ${label}: _mọi người_`);
   const lines = [
     '**⚙️ Nâng cao**',
+    roleLine('Role tham gia bang chiến', warRoleIds),
+    roleLine('Role tham gia scrim', scrimRoleIds),
+    'Chỉ người có role ở trên mới đăng ký được; nhắc nhở, danh sách chưa đăng ký và ping mở đăng ký cũng chỉ tính những người đó.',
     config.scrimChannelId ? channelLine('Kênh báo danh scrim', config.scrimChannelId, ctx.guild) : '🟣 Kênh báo danh scrim: _dùng kênh thông báo_ (bấm menu để tách ra)',
     'Chỉ cần khi muốn kênh riêng cho từng bảng. 📌 Đăng tất cả đã dùng kênh mặc định (kênh thông báo / kênh admin).',
     'Muốn thêm 📮 / 🎉 / 🚪 / 🎧 ở đây: bật ở 🧩 Tính năng trước.',
@@ -313,7 +326,13 @@ function buildAdvancedSetupView(config, note, ctx = {}) {
   return {
     content: truncate(lines.join('\n'), 2000),
     allowedMentions: { parse: [] },
-    components: [new ActionRowBuilder().addComponents(scrimChan), row, new ActionRowBuilder().addComponents(button('setup:main', '↩ Quay lại'))],
+    components: [
+      new ActionRowBuilder().addComponents(warRoles),
+      new ActionRowBuilder().addComponents(scrimRoles),
+      new ActionRowBuilder().addComponents(scrimChan),
+      row,
+      new ActionRowBuilder().addComponents(button('setup:main', '↩ Quay lại')),
+    ],
   };
 }
 

@@ -106,14 +106,15 @@ function buildUnregNotice(text, { back = true } = {}) {
 // confirm = 'in' | 'all' shows the "Nhắc N người?" step instead of the buttons.
 // customIds: adm:unreg:r (refresh / cancel), adm:unregping:<eid>[:g] (ask: all / only the people in the guild), adm:unregok:<eid>[:g]
 // (send), adm:gmap (the name-pairing view as a new ephemeral).
-function buildUnregView(event, grouped, { styles, confirm = null, incomplete = false, inGame = null, gameNames = null, memberRoleId = null, trackedCount = null } = {}) {
+function buildUnregView(event, grouped, { styles, confirm = null, incomplete = false, inGame = null, gameNames = null, memberRoleId = null, roleIds = [], trackedCount = null } = {}) {
   const eid = String(event._id);
   const split = inGame ? splitByGame(grouped, inGame) : null;
   const stamp = event.deadlineAt ? ` · chốt ${discordTs(new Date(event.deadlineAt), 't')} (${discordTs(new Date(event.deadlineAt), 'R')})` : '';
   const roleEmpty = !grouped.total && !incomplete && trackedCount === 0;
   const notes = [];
+  const roleText = roleIds.length ? roleIds.map((id) => `<@&${id}>`).join(' ') : memberRoleId ? `<@&${memberRoleId}>` : 'thành viên';
   if (roleEmpty) notes.push(NO_MEMBERS);
-  else if (grouped.total) notes.push(`**${grouped.total}** người có role ${memberRoleId ? `<@&${memberRoleId}>` : 'thành viên'} chưa bấm Tham gia/Vắng.`);
+  else if (grouped.total) notes.push(`**${grouped.total}** người có role ${roleText} chưa bấm Tham gia/Vắng.`);
   else if (incomplete) notes.push('❔ Chưa xác định được ai chưa đăng ký.');
   else notes.push('🎉 Mọi thành viên đã đăng ký.');
   if (incomplete) notes.push(MEMBERS_WARNING);

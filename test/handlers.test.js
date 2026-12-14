@@ -474,6 +474,37 @@ describe('member registration', () => {
     await warHandler.handle(i, ['war', 'st', EID, 'absent']);
     assert.deepEqual(writes.map((w) => w[0]), ['upsert']);
   });
+  it('a war restricted to roles: a member without one is refused, nothing is written, the reply names the roles', async () => {
+    config.warRoleIds = ['r-war'];
+    stored = baseEvent();
+    const { i, log } = interaction(); // member.roles = []
+    await warHandler.handle(i, ['war', 'st', EID, 'join']);
+    assert.deepEqual(writes, []);
+    const reply = lastReply(log);
+    assert.match(reply.content, /chỉ dành cho <@&r-war>/);
+    assert.deepEqual(reply.allowedMentions, { parse: [] }, 'the refusal never pings the role');
+  });
+  it('a war restricted to roles: a holder of one of them registers', async () => {
+    config.warRoleIds = ['r-war', 'r-other'];
+    stored = baseEvent();
+    const { i, log } = interaction({ member: { roles: ['r-other'], permissions: MANAGE } });
+    await warHandler.handle(i, ['war', 'st', EID, 'join']);
+    assert.deepEqual(writes, [['upsert', 'join']]);
+    assert.match(lastReply(log), /Đã ghi:/);
+  });
+  it('each kind has its own list: a scrim lets in a role the war does not, and the other way round', async () => {
+    config.warRoleIds = ['r-war'];
+    config.scrimRoleIds = ['r-scrim'];
+    stored = { ...baseEvent(), title: 'Scrim T5 20:30 (10/12)' };
+    const allowed = interaction({ member: { roles: ['r-scrim'], permissions: MANAGE } });
+    await warHandler.handle(allowed.i, ['war', 'st', EID, 'join']);
+    assert.deepEqual(writes, [['upsert', 'join']], 'r-scrim may register for the scrim');
+    writes.length = 0;
+    const refused = interaction({ member: { roles: ['r-war'], permissions: MANAGE } });
+    await warHandler.handle(refused.i, ['war', 'st', EID, 'join']);
+    assert.deepEqual(writes, [], 'r-war does not register for the scrim');
+    assert.match(lastReply(refused.log).content, /Scrim này chỉ dành cho <@&r-scrim>/);
+  });
 });
 
 describe('class from Discord role', () => {

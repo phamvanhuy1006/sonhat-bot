@@ -9,12 +9,12 @@ const { logEvent } = require('../eventLog');
 
 const ACTIVE = new Set(['open', 'locked']);
 
-// -> [{ eventId, removed: [discordId] }] for the wars that lost somebody. `pick(regs)` -> the Discord ids to remove from that war.
+// -> [{ eventId, removed: [discordId] }] for the wars that lost somebody. `pick(regs, event)` -> the Discord ids to remove from that war.
 async function dropFromActiveWars(client, guildId, pick, reason) {
   const events = (await warService.listActiveEvents(guildId)).filter((e) => ACTIVE.has(e.status));
   const out = [];
   for (const event of events) {
-    const ids = pick(await regService.listRegistrations(event._id));
+    const ids = pick(await regService.listRegistrations(event._id), event);
     if (!ids.length) continue;
     const removed = await regService.removeRegistrations(event._id, ids, { withAbsent: true });
     if (!removed.length) continue;

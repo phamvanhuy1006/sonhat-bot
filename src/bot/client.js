@@ -10,6 +10,7 @@ const { redrawAll } = require('./refresher');
 const { invalidateGameNames } = require('./gameNames');
 const { onGateMemberAdd, onGateMemberRemove } = require('./gateEvents');
 const leaverRegs = require('./leaverRegs');
+const roleRegs = require('./roleRegs');
 const { logEvent } = require('../eventLog');
 
 // Fills the member cache of a guild so live names resolve (the GuildMembers intent keeps it current afterwards).
@@ -46,13 +47,16 @@ async function warmAndRedraw(c, options = {}) {
   }
 }
 
-// A member changed their server name: refresh the stored copies so DB-only paths stay right.
+// A member changed their server name (refresh the stored copies so DB-only paths stay right) and/or their roles (a lost
+// registration role drops them from the open tables, any relevant role change repaints them).
 async function onMemberUpdate(oldMember, newMember) {
   try {
     if (newMember.user && newMember.user.bot) return;
-    if (!oldMember.partial && oldMember.displayName === newMember.displayName) return;
-    invalidateGameNames(newMember.guild.id); // the automatic game-name match follows the Discord names
-    await syncMemberName(newMember.guild.id, newMember.id, newMember.displayName);
+    if (oldMember.partial || oldMember.displayName !== newMember.displayName) {
+      invalidateGameNames(newMember.guild.id); // the automatic game-name match follows the Discord names
+      await syncMemberName(newMember.guild.id, newMember.id, newMember.displayName);
+    }
+    await roleRegs.onMemberRolesChange(oldMember, newMember);
   } catch (err) {
     console.error('[bot] guildMemberUpdate:', err.message);
   }

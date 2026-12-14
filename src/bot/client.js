@@ -39,6 +39,11 @@ async function warmAndRedraw(c, options = {}) {
     } catch (err) {
       console.warn(`[bot] prune leavers of ${guild.id}:`, err.message);
     }
+    try {
+      await roleRegs.pruneIneligible(null, guild); // lost a registration role while the bot was down
+    } catch (err) {
+      console.warn(`[bot] prune ineligible of ${guild.id}:`, err.message);
+    }
   }
   try {
     await redrawAll(c, options.redraw);

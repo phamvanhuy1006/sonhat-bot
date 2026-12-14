@@ -32,6 +32,7 @@ async function setupView(interaction, config, note, view = null) {
   if (view === 'gn' || view === 'feat' || view === 'adv') return buildSetupView(config, note, { guild, view });
   if (view === 'ev') return buildSetupView(config, note, { guild, view, watchOn: require('../client').messageContentEnabled() }); // (lazy: client.js loads this module)
   if (view === 'gate') return buildSetupView(config, note, { guild, view, health: gateHealth(config, guild) });
+  if (view === 'gate2') return buildSetupView(config, note, { guild, view });
   if (view === 'voice') return buildSetupView(config, note, { guild, view, voiceStatus: voiceHang.statusLine(guild, config) });
   if (view === 'mb') return buildSetupView(config, note, { guild, view, mailReady: mailboxReady(), mailFingerprint: mailKeyFingerprint() });
   let memberCount;
@@ -52,7 +53,7 @@ async function setupView(interaction, config, note, view = null) {
 }
 
 // setup:announce | setup:admin | setup:roles | setup:member | setup:postall (📌 Đăng tất cả) | setup:featview | setup:features (the 🧩 Tính năng select) | setup:advview | setup:warroles | setup:scrimroles | setup:scrimchan (⚙️ Nâng cao: who may register and the scrim channel) | setup:post | setup:gnview | setup:main | setup:gnchan | setup:gnpost
-// | setup:gateview | setup:gatechan | setup:gateadmin | setup:gatestranger | setup:gateguestrole | setup:gatetoggle | setup:gateauto | setup:gatepost | setup:gatewelcome (+ modal gatewelcomeModal) (the 🚪 Cổng vào sub-view)
+// | setup:gateview | setup:gatechan | setup:gateadmin | setup:gatestranger | setup:gateguestrole | setup:gatebranchrole | setup:gatetoggle | setup:gateauto | setup:gatepost | setup:gatewelcome (+ modal gatewelcomeModal) (the 🚪 Cổng vào sub-view)
 // | setup:mbview | setup:mbchan | setup:mbinbox | setup:mbpost (the 📮 Hòm thư sub-view) | setup:evview | setup:evchan | setup:evadmin | setup:evpost (the 🎉 Sự kiện sub-view)
 // (all admin-gated: the member side of the name link is gn:*, see ./gameName)
 async function handle(interaction, parts) {
@@ -200,6 +201,9 @@ async function handle(interaction, parts) {
     case 'gateview':
       view = 'gate';
       break;
+    case 'gatepage': // the second gate page: the branch role + ✏️ Lời chào
+      view = 'gate2';
+      break;
     case 'gatechan':
       view = 'gate';
       config = await updateConfig(interaction.guildId, { gateChannelId: values[0] || null });
@@ -217,6 +221,20 @@ async function handle(interaction, parts) {
       config = await updateConfig(interaction.guildId, { guestRoleId: values[0] || null });
       logEvent('setup', 'channel_set', { ...ixCtx(interaction), select: 'gateguestrole', set: Boolean(values[0]) });
       note = values[0] ? '🤝 Đã lưu role khách. Bấm 📌 để bảng cổng vào hiện nút Khách.' : '🤝 Đã tắt nút Khách. Bấm 📌 để bảng cổng vào cập nhật.';
+      break;
+    }
+    case 'gatebranchrole': {
+      view = 'gate2';
+      // the branch role is handed out on approval: it must be safe like the other gate roles (checked here, and again by the health lines)
+      const problem = values[0] ? roleProblem(interaction.guild, values[0], config, 'branch') : null;
+      if (problem && problem !== 'no_manage_roles' && problem !== 'no_bot') {
+        note = `⚠️ Role bang nhánh <@&${values[0]}> chưa lưu: ${PROBLEM_TEXT[problem]}.`;
+        logEvent('setup', 'channel_set', { ...ixCtx(interaction), select: 'gatebranchrole', set: false, problem });
+        break;
+      }
+      config = await updateConfig(interaction.guildId, { gateBranchRoleId: values[0] || null });
+      logEvent('setup', 'channel_set', { ...ixCtx(interaction), select: 'gatebranchrole', set: Boolean(values[0]) });
+      note = values[0] ? '🌿 Đã lưu role bang nhánh. Form xin vào giờ có thêm lựa chọn Bang chiến / Bang nhánh.' : '🌿 Đã tắt lựa chọn bang nhánh.';
       break;
     }
     case 'gateguest': // retired role selects of older /setup messages: nothing is saved, the gate view is just redrawn

@@ -242,7 +242,7 @@ describe('old buttons of a switched-off feature (router)', () => {
   });
   it('MANAGER cards keep working with the feature off: gate approval, letters, event notices and the event panel', async () => {
     store.set(G, cfg({ features: ALL_OFF }));
-    const cards = ['gate:ok:r1', 'gate:no:r1', 'gate:noModal:r1', 'gate:tg:r1', 'mb:seen:12', 'mb:done:12', 'mb:reply:12', 'mb:replyModal:12', 'ev:mincancel:e1', 'ev:minext:e1', 'ev:minkeep:e1', 'ev:pnew', 'ev:pmanage', 'ev:pick', 'ev:lock:e1', 'adm:depok:r1', 'adm:offok:r1'];
+    const cards = ['gate:ok:r1', 'gate:okb:r1', 'gate:no:r1', 'gate:noModal:r1', 'gate:tg:r1', 'mb:seen:12', 'mb:done:12', 'mb:reply:12', 'mb:replyModal:12', 'ev:mincancel:e1', 'ev:minext:e1', 'ev:minkeep:e1', 'ev:pnew', 'ev:pmanage', 'ev:pick', 'ev:lock:e1', 'adm:depok:r1', 'adm:offok:r1'];
     for (const id of cards) assert.deepEqual(await click(id), [], id);
     assert.deepEqual(handlerCalls, cards);
   });

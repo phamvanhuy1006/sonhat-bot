@@ -277,6 +277,7 @@ function defaultConfig(guildId) {
     gateAdminChannelId: null,
     gateAutoApprove: true,
     guestRoleId: null,
+    gateBranchRoleId: null, // the extra role of a member approved into the branch guild (null = no branch choice)
     pendingRoleId: null,
     strangerRoleId: null,
     gateGuildName: null,

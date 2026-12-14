@@ -3,7 +3,7 @@
 //  member form  : gate:member (panel) / gate:edit (✏️ Sửa lại) open the ONE form gate:join (name + in-game ID + class); its submit sends
 //  old steps    : gate:free (opens the name form gate:freeModal: the name is always typed, there is no list to pick from) | gate:cls:<token> (class select)
 //                 | gate:send:<token>:<classIndex> (opens the ID modal gate:sendModal:<token>:<classIndex>, the real send) | gate:back
-//  approval card: gate:ok:<id> | gate:no:<id> (modal gate:noModal:<id>)      (admin-gated)
+//  approval card: gate:ok:<id> | gate:okb:<id> (approve into the other guild) | gate:no:<id> (modal gate:noModal:<id>)   (admin-gated)
 //  guest (only while config.guestRoleId is set; self-serve, nobody approves): gate:gst (panel button) -> confirm step: gate:gyes | gate:gback
 //  auto-approved card (a roster name): gate:rv:<id> (modal gate:rvModal:<id>) = take the membership back      (admin-gated)
 // <token> = the character: `r<position in the roster>-<roster version>` (the typed name IS a roster character) or `f-<typed name>`.
@@ -138,8 +138,9 @@ function sendModal(token, classIndex) {
 }
 
 // The ONE join form: character name, in-game ID, class (a select inside the modal). draft = what the member typed last time
-// ({ name, uid, classIndex }) so ✏️ Sửa lại reopens it filled in. classes = config.classes (a select holds 25 options at most).
-function joinModal({ classes, draft = null }) {
+// ({ name, uid, classIndex, target }) so ✏️ Sửa lại reopens it filled in. classes = config.classes (a select holds 25 options
+// at most). branch = { mainName, name } adds the "which guild" select (only while the guild set a branch role).
+function joinModal({ classes, draft = null, branch = null }) {
   const d = draft || {};
   const name = new TextInputBuilder().setCustomId('name').setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(32).setPlaceholder('Tên như trong game');
   if (d.name) name.setValue(truncate(d.name, 32));
@@ -152,14 +153,25 @@ function joinModal({ classes, draft = null }) {
     .setMaxValues(1)
     .setRequired(true)
     .addOptions(classes.slice(0, 25).map((c, i) => ({ label: truncate(plainClass(c) || c, 100), value: String(i), default: d.classIndex === i })));
-  return new ModalBuilder()
-    .setCustomId('gate:join')
-    .setTitle('Xin vào bang')
-    .addLabelComponents(
-      new LabelBuilder().setLabel('Tên nhân vật trong game').setDescription('Gõ đúng như trong game, kể cả dấu.').setTextInputComponent(name),
-      new LabelBuilder().setLabel('ID nhân vật').setDescription('5 đến 20 chữ số, xem ở mục thông tin nhân vật trong game.').setTextInputComponent(uid),
-      new LabelBuilder().setLabel('Phái').setDescription('Tên có trong danh sách game thì bot lấy phái theo game.').setStringSelectMenuComponent(select)
-    );
+  const labels = [
+    new LabelBuilder().setLabel('Tên nhân vật trong game').setDescription('Gõ đúng như trong game, kể cả dấu.').setTextInputComponent(name),
+    new LabelBuilder().setLabel('ID nhân vật').setDescription('5 đến 20 chữ số, xem ở mục thông tin nhân vật trong game.').setTextInputComponent(uid),
+    new LabelBuilder().setLabel('Phái').setDescription('Tên có trong danh sách game thì bot lấy phái theo game.').setStringSelectMenuComponent(select),
+  ];
+  if (branch) {
+    const target = new StringSelectMenuBuilder()
+      .setCustomId('target')
+      .setPlaceholder('Vào bang nào?')
+      .setMinValues(1)
+      .setMaxValues(1)
+      .setRequired(true)
+      .addOptions(
+        { label: truncate(`⚔️ ${branch.mainName}`, 100), description: 'Bang chiến', value: 'war', default: d.target !== 'branch' },
+        { label: truncate(`🌿 ${branch.name}`, 100), description: 'Bang nhánh', value: 'branch', default: d.target === 'branch' }
+      );
+    labels.push(new LabelBuilder().setLabel('Bang bạn muốn vào').setDescription('Chọn sai thì quản lý vẫn đổi được khi duyệt.').setStringSelectMenuComponent(target));
+  }
+  return new ModalBuilder().setCustomId('gate:join').setTitle('Xin vào bang').addLabelComponents(...labels);
 }
 
 // Something to fix in the join form: what went wrong + ✏️ Sửa lại (reopens the form with what was typed).
@@ -187,27 +199,33 @@ function buildGuestConfirm() {
 
 const ALERT_PREFIX = '🔔 Lần xử lý gần nhất: ';
 
-// texts -> V2 payload. buttons=true adds the two admin buttons for `requestId`.
-function cardPayload({ texts, accent, requestId = null, buttons = false }) {
+// The admin buttons of a pending card: ✅ Duyệt (the applicant's guild), the other guild while a branch role is set, ❌ Từ chối.
+function approvalButtons(requestId, target = 'war', branchRoleId = null) {
+  const guildName = (t) => (t === 'branch' ? 'bang nhánh' : 'bang chiến');
+  const list = [button(`gate:ok:${requestId}`, branchRoleId ? `✅ Duyệt ${guildName(target)}` : LABELS.ok, ButtonStyle.Success)];
+  if (branchRoleId) {
+    const other = target === 'branch' ? 'war' : 'branch';
+    list.push(button(`gate:okb:${requestId}`, `${other === 'branch' ? '🌿' : '⚔️'} Duyệt ${guildName(other)}`));
+  }
+  list.push(button(`gate:no:${requestId}`, LABELS.no, ButtonStyle.Danger));
+  return list;
+}
+
+// texts -> V2 payload. `buttons` = the admin buttons of a pending card (see approvalButtons).
+function cardPayload({ texts, accent, requestId = null, buttons = null }) {
   const container = new ContainerBuilder().setAccentColor(accent);
   texts.forEach((t, i) => {
     if (i) container.addSeparatorComponents(separator());
     container.addTextDisplayComponents(textDisplay(t));
   });
-  if (buttons && requestId) {
-    container.addActionRowComponents(
-      new ActionRowBuilder().addComponents(
-        button(`gate:ok:${requestId}`, LABELS.ok, ButtonStyle.Success),
-        button(`gate:no:${requestId}`, LABELS.no, ButtonStyle.Danger)
-      )
-    );
-  }
+  if (buttons && buttons.length && requestId) container.addActionRowComponents(new ActionRowBuilder().addComponents(...buttons));
   return v2Payload([container]);
 }
 
-// info: { member: { id, displayName, createdAt: Date, joinedAt: Date|null }, game: { entry|null }, classText, warnings: [string] }
-// request: the GateRequest. -> the texts of the card (also what the decided card is rebuilt from).
-function approvalTexts({ request, member, entry = null, classText, warnings = [] }) {
+// info: { member: { id, displayName, createdAt: Date, joinedAt: Date|null }, game: { entry|null }, classText, warnings: [string],
+//         targetText?: string } (targetText names the guild picked, when the guild has a branch role). request: the GateRequest.
+// -> the texts of the card (also what the decided card is rebuilt from).
+function approvalTexts({ request, member, entry = null, classText, warnings = [], targetText = null }) {
   const ages = [`Tài khoản tạo ${discordTs(member.createdAt, 'R')}`];
   if (member.joinedAt) ages.push(`vào server ${discordTs(member.joinedAt, 'R')}`);
   const character = [`🎮 **${safe(request.gameName, 40)}**${request.gameNameFree ? ' (tự nhập)' : ''}`, classText, ...(request.gameUid ? [`🆔 ${request.gameUid}`] : [])];
@@ -218,6 +236,7 @@ function approvalTexts({ request, member, entry = null, classText, warnings = []
     `-# ${ages.join(' · ')}`,
     character.join(' · '),
     inRoster,
+    ...(targetText ? [targetText] : []),
   ].join('\n');
   const out = [main];
   if (warnings.length) out.push(warnings.join('\n'));
@@ -233,12 +252,17 @@ function buildGuestJoinedCard({ member, warnings = [] }) {
 }
 
 function buildApprovalCard(info) {
-  return cardPayload({ texts: approvalTexts(info), accent: ORANGE, requestId: info.request._id, buttons: true });
+  return cardPayload({
+    texts: approvalTexts(info),
+    accent: ORANGE,
+    requestId: info.request._id,
+    buttons: approvalButtons(String(info.request._id), info.request.target, info.branchRoleId),
+  });
 }
 
 // Same card with an alert line (a role could not be changed: the request stays pending, the buttons stay).
-function buildAlertCard({ texts, requestId, alert }) {
-  return cardPayload({ texts: [...texts.filter((t) => !t.startsWith(ALERT_PREFIX)), `${ALERT_PREFIX}${alert}`], accent: ORANGE, requestId, buttons: true });
+function buildAlertCard({ texts, requestId, alert, target = 'war', branchRoleId = null }) {
+  return cardPayload({ texts: [...texts.filter((t) => !t.startsWith(ALERT_PREFIX)), `${ALERT_PREFIX}${alert}`], accent: ORANGE, requestId, buttons: approvalButtons(String(requestId), target, branchRoleId) });
 }
 
 const AUTO_LINE = (at) => `🤖 Bot tự duyệt ${discordTs(at, 'R')}.\n-# Tên có trong danh sách game và chưa ai giữ. Sai người thì bấm ${LABELS.revoke}.`;
@@ -263,7 +287,7 @@ function revokeModal(requestId) {
     .addLabelComponents(
       new LabelBuilder()
         .setLabel('Lý do (không bắt buộc)')
-        .setDescription('Bot gỡ role thành viên + role phái đã cấp. Nếu nhập lý do, bot nhắn riêng cho người đó.')
+        .setDescription('Bot gỡ role thành viên, role phái (và role bang nhánh). Nhập lý do thì bot nhắn riêng.')
         .setTextInputComponent(new TextInputBuilder().setCustomId('reason').setStyle(TextInputStyle.Paragraph).setRequired(false).setMaxLength(500))
     );
 }

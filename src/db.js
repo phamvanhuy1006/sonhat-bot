@@ -138,6 +138,7 @@ function makeDb() {
     'alter table game_characters add column if not exists game_uid text', // in-game character ID (2026-10-28)
     'alter table game_characters add column if not exists game_uid_by text', // who typed the ID: null = manager / gate (2026-10-29)
     'alter table gate_requests add column if not exists game_uid text',
+    "alter table gate_requests add column if not exists target text not null default 'war'", // the guild picked at the gate: 'war' | 'branch'
     "create unique index if not exists gate_requests_pending_uid on gate_requests (guild_id, game_uid) where status = 'pending' and game_uid is not null",
     'create unique index if not exists game_characters_uid on game_characters (guild_id, game_uid) where game_uid is not null',
     'alter table guild_events add column if not exists source_message_id text', // events opened from a post in the watched channel (2026-11-18)

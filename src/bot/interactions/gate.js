@@ -266,7 +266,7 @@ async function onSend(interaction, parts) {
 // The request itself (both the one-form path and the old step path): the in-game ID (required, not taken), the name not held by
 // somebody else, then a pending request + the managers' card, or the auto-approval of a roster name. retryUid / retryName answer
 // what the member has to fix; nothing is saved before every check passed. note = an extra line of the member's confirmation.
-async function sendRequest(interaction, config, { roster, choice, className, uidInput, retryUid, retryName, note = null }) {
+async function sendRequest(interaction, config, { roster, choice, className, uidInput, retryUid, retryName, note = null, target = 'war' }) {
   const adminChannelId = gateService.gateAdminChannelOf(config);
   if (!adminChannelId) return interaction.editReply(ui.ephemeral('⚠️ Quản lý chưa chọn kênh nhận yêu cầu vào bang, hãy báo quản lý.'));
 
@@ -293,6 +293,7 @@ async function sendRequest(interaction, config, { roster, choice, className, uid
     className: canonical,
     gameUid: uidCheck.uid,
     adminChannelId,
+    target,
   });
   if (uidClash) return retryUid(uidClash); // another applicant reserved the same ID a moment ago
   if (!created) return interaction.editReply(ui.buildPendingNotice(request)); // parallel click: one pending request only
@@ -306,6 +307,8 @@ async function sendRequest(interaction, config, { roster, choice, className, uid
     entry: choice.entry,
     classText,
     warnings: cardWarnings({ createdAt: createdAtOf(interaction.user.id), holder }),
+    branchRoleId: config.gateBranchRoleId || null,
+    targetText: config.gateBranchRoleId ? (target === 'branch' ? '🌿 Vào **bang nhánh**' : '⚔️ Vào **bang chiến**') : null,
   };
   let card = ui.buildApprovalCard(cardInfo);
 
@@ -368,7 +371,9 @@ async function openJoinForm(interaction) {
     console.warn('[gate] quick check failed:', err.message);
   }
   if (block) return say(block);
-  return interaction.showModal(ui.joinModal({ classes: config.classes, draft: draftOf(interaction) }));
+  const branchRole = config.gateBranchRoleId ? interaction.guild.roles.cache.get(config.gateBranchRoleId) : null;
+  const branch = config.gateBranchRoleId ? { mainName: config.gateGuildName || interaction.guild.name, name: (branchRole && branchRole.name) || 'Bang nhánh' } : null;
+  return interaction.showModal(ui.joinModal({ classes: config.classes, draft: draftOf(interaction), branch }));
 }
 
 async function onJoinSubmit(interaction) {
@@ -383,8 +388,15 @@ async function onJoinSubmit(interaction) {
   } catch {
     picks = []; // an old client without the select: asked to pick again below
   }
+  let targets = [];
+  try {
+    targets = interaction.fields.getStringSelectValues('target') || [];
+  } catch {
+    targets = []; // no branch select: the guild has no branch role
+  }
+  const target = config.gateBranchRoleId && targets[0] === 'branch' ? 'branch' : 'war';
   const picked = picks.length ? Number(picks[0]) : NaN;
-  drafts.set(draftKey(interaction), { name: rawName, uid: uidInput, classIndex: Number.isInteger(picked) ? picked : null, at: Date.now() });
+  drafts.set(draftKey(interaction), { name: rawName, uid: uidInput, classIndex: Number.isInteger(picked) ? picked : null, target, at: Date.now() });
   const retry = (text) => interaction.editReply(ui.buildJoinRetry(`⚠️ ${text}`));
 
   const cleaned = gameRoster.cleanFreeName(rawName);
@@ -398,7 +410,7 @@ async function onJoinSubmit(interaction) {
   const className = config.classes[classIndex];
   if (!className) return retry('Danh sách phái vừa đổi, chọn lại phái.');
   const note = own >= 0 && Number.isInteger(picked) && picked !== own ? `-# Danh sách game ghi phái **${ui.safe(plainClass(className) || className, 40)}**: bot dùng phái này.` : null;
-  return sendRequest(interaction, config, { roster, choice, className, uidInput, retryUid: retry, retryName: retry, note }); // the draft expires by itself (a failed card post can be retyped from it)
+  return sendRequest(interaction, config, { roster, choice, className, uidInput, retryUid: retry, retryName: retry, note, target }); // the draft expires by itself (a failed card post can be retyped from it)
 }
 
 // The member is in: the managers' card (best effort: the member is approved either way) + the member's confirmation.
@@ -472,8 +484,9 @@ async function giveStranger(member, config, guild) {
 // ---------- manager buttons ----------
 
 // The card says what failed and stays pending (buttons kept); the manager also gets the same text, ephemeral.
-async function alertCard(interaction, request, alert) {
-  await interaction.editReply(ui.buildAlertCard({ texts: messageTexts(interaction.message), requestId: String(request._id), alert }));
+async function alertCard(interaction, request, alert, config) {
+  const payload = { texts: messageTexts(interaction.message), requestId: String(request._id), alert, target: request.target, branchRoleId: config && config.gateBranchRoleId };
+  await interaction.editReply(ui.buildAlertCard(payload));
   return interaction.followUp(eph(`⚠️ Chưa xử lý được, yêu cầu vẫn đang chờ:\n${alert}`, { allowedMentions: { parse: [] } }));
 }
 
@@ -516,9 +529,10 @@ async function dmMember(member, text) {
 // The applicant's game ID is given to the character BEFORE anything is decided or any role is given, in one transaction with the status
 // change: a clash (held by another character, even a departed one, or a different ID already on this one) approves nothing.
 // -> { alert } (still pending) | { uidClash: text } (still pending, the caller cancels it) | { gone: true } (member left) | { lost: true } (somebody else decided) | { notes, classRole }
-async function grantMembership(interaction, request, config, by) {
+async function grantMembership(interaction, request, config, by, target = request.target === 'branch' ? 'branch' : 'war') {
   const guild = interaction.guild;
   if (!config.memberRoleId) return { alert: '• Chưa chọn role thành viên trong /setup.' };
+  if (target === 'branch' && !config.gateBranchRoleId) return { alert: '• Chưa chọn role bang nhánh trong /setup: duyệt bang chiến, hoặc chọn role bang nhánh trước.' };
   const member = await fetchMember(guild, request.discordId);
   if (!member) return { gone: true };
 
@@ -538,7 +552,10 @@ async function grantMembership(interaction, request, config, by) {
     classSkipped = classRole;
     classRole = null;
   }
-  const plan = rolePlan(member, [{ kind: 'member', id: config.memberRoleId }, ...(classRole ? [{ kind: 'class', id: classRole.id, name: request.className }] : [])]);
+  const roles = [{ kind: 'member', id: config.memberRoleId }];
+  if (classRole) roles.push({ kind: 'class', id: classRole.id, name: request.className });
+  if (target === 'branch') roles.push({ kind: 'branch', id: config.gateBranchRoleId });
+  const plan = rolePlan(member, roles);
   const bad = checkRoles(guild, plan, config);
   if (bad.length) {
     bad.forEach((f) => roleFailed(interaction, { kind: f.kind, role: f.id, action: 'approve', problem: f.problem }));
@@ -550,6 +567,16 @@ async function grantMembership(interaction, request, config, by) {
   const won = await gateService.decideWithUid(request._id, 'approved', { by }, claimArgs);
   if (won.clash) return { uidClash: won.clash };
   if (!won.decided) return { lost: true };
+  // a manager approving into the other guild: the request records what really happened (the revoke reads it)
+  const picked = request.target === 'branch' ? 'branch' : 'war';
+  if (target !== picked) {
+    try {
+      await gateService.setTarget(request._id, target);
+    } catch (err) {
+      console.error('[gate] cannot save the guild of the approval:', err.message);
+      logEvent('gate', 'target_failed', { ...ixCtx(interaction), rid: String(request._id), err, lvl: 'warn' });
+    }
+  }
   const undoUid = async () => {
     if (!won.claim || won.claim.status !== 'set') return; // only an ID this grant set is taken back
     try {
@@ -566,6 +593,7 @@ async function grantMembership(interaction, request, config, by) {
     return { alert: `• Discord từ chối khi gán role (${rolesText(plan)}): ${changed.addError.message}` };
   }
   const notes = [];
+  if (target !== picked) notes.push(`🔀 Đã duyệt vào **${target === 'branch' ? 'bang nhánh' : 'bang chiến'}** thay cho lựa chọn của người xin.`);
   // the link is skipped below: the ID must not stay on a character the member is not linked to
   const unlinkedUid = async () => {
     if (!won.claim || won.claim.status !== 'set') return;
@@ -615,14 +643,15 @@ async function grantMembership(interaction, request, config, by) {
   }
 
   // 5. tell the member
-  const dm = await dmMember(member, gateService.welcomeMemberText(config, guild));
+  const branchLine = target === 'branch' ? `🌿 Bạn vào **bang nhánh** (<@&${config.gateBranchRoleId}>).\n\n` : '';
+  const dm = await dmMember(member, `${branchLine}${gateService.welcomeMemberText(config, guild)}`);
   if (dm !== true) {
     logEvent('gate', 'dm_failed', { ...ixCtx(interaction), rid: String(request._id), kind: 'approve', err: dm });
     notes.push('ℹ️ Không nhắn riêng được, bot đã báo trong kênh cổng vào.');
     await publicLine(interaction, config, request.discordId);
   }
-  logEvent('gate', 'approve', { ...ixCtx(interaction), member: request.discordId, by, auto: by === 'auto', rid: String(request._id), dm: dm === true, classRole: Boolean(classRole) });
-  return { notes, classRole };
+  logEvent('gate', 'approve', { ...ixCtx(interaction), member: request.discordId, by, auto: by === 'auto', rid: String(request._id), dm: dm === true, classRole: Boolean(classRole), target });
+  return { notes, classRole, target };
 }
 
 // ✅ on a request whose ID clashes: nothing is approved, the request is cancelled (no cooldown) and the member is told to apply again.
@@ -647,12 +676,14 @@ async function uidClashed(interaction, request, config, clash) {
   return interaction.editReply(ui.buildDecidedCard({ texts: messageTexts(interaction.message), kind: 'cancelled', text: `ID game **${request.gameUid}** bị trùng, không duyệt: ${clash} Người xin vào cần gửi lại với ID đúng.`, notes }));
 }
 
-async function onApprove(interaction, id) {
+async function onApprove(interaction, id, otherGuild = false) {
   const request = await loadPending(interaction, id);
   if (!request) return undefined;
   const config = await getConfigOrDefault(interaction.guildId, { fresh: true });
-  const r = await grantMembership(interaction, request, config, interaction.user.id);
-  if (r.alert) return alertCard(interaction, request, r.alert);
+  const picked = request.target === 'branch' ? 'branch' : 'war';
+  const target = otherGuild ? (picked === 'branch' ? 'war' : 'branch') : picked;
+  const r = await grantMembership(interaction, request, config, interaction.user.id, target);
+  if (r.alert) return alertCard(interaction, request, r.alert, config);
   if (r.gone) return memberGone(interaction, request);
   if (r.lost) return interaction.followUp(eph('Yêu cầu này vừa được quản lý khác xử lý.'));
   if (r.uidClash) return uidClashed(interaction, request, config, r.uidClash);
@@ -672,7 +703,8 @@ async function onRevoke(interaction, id) {
   const member = await fetchMember(interaction.guild, request.discordId);
   if (member) {
     const classRole = findClassRole(interaction.guild, request.className);
-    const remove = [config.memberRoleId, classRole && !unsafeRole(interaction.guild, classRole.id, config, 'class') ? classRole.id : null].filter((rid) => rid && holds(member, rid));
+    const branchRole = request.target === 'branch' && config.gateBranchRoleId && !unsafeRole(interaction.guild, config.gateBranchRoleId, config, 'branch') ? config.gateBranchRoleId : null;
+    const remove = [config.memberRoleId, classRole && !unsafeRole(interaction.guild, classRole.id, config, 'class') ? classRole.id : null, branchRole].filter((rid) => rid && holds(member, rid));
     try {
       if (remove.length) await member.roles.remove(remove, `Gate: thu hồi bởi ${interaction.user.id}`);
     } catch (err) {
@@ -761,6 +793,7 @@ async function onAdmin(interaction, parts) {
   if (parts[1] === 'rv') return interaction.showModal(ui.revokeModal(id));
   await interaction.deferUpdate();
   if (parts[1] === 'ok') return onApprove(interaction, id);
+  if (parts[1] === 'okb') return onApprove(interaction, id, true);
   if (parts[1] === 'rvModal') return onRevoke(interaction, id);
   return onReject(interaction, id);
 }
@@ -819,6 +852,7 @@ async function handle(interaction, parts) {
       else await interaction.deferReply(eph1);
       return onSend(interaction, parts);
     case 'ok':
+    case 'okb':
     case 'no':
     case 'noModal':
     case 'rv':

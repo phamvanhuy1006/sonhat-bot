@@ -157,6 +157,15 @@ describe('join requests', () => {
     const b = await ask(2);
     assert.equal(b.request.gameUid, null);
   });
+  it('the guild picked at the gate is stored (war by default) and setTarget records a manager switching it', async () => {
+    const a = await ask(1);
+    assert.equal(a.request.target, 'war');
+    const b = await ask(2, { target: 'branch' });
+    assert.equal(b.request.target, 'branch');
+    assert.equal((await gate.getRequest(b.request._id, G)).target, 'branch');
+    assert.equal((await gate.setTarget(b.request._id, 'war')).matchedCount, 1);
+    assert.equal((await gate.getRequest(b.request._id, G)).target, 'war');
+  });
   it('another pending request with the same game ID: createPending answers a friendly uidClash instead of throwing; after that request is decided the ID is free again', async () => {
     const a = await ask(1, { gameUid: '12345678' });
     assert.equal(a.created, true);

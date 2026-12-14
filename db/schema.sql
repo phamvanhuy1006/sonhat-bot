@@ -204,6 +204,7 @@ create table gate_requests (
   game_name_free    boolean not null default false,
   class_name        text not null default '',
   game_uid          text,                       -- optional in-game ID typed by the applicant
+  target            text not null default 'war' check (target in ('war', 'branch')), -- the guild the applicant picked
   status            text not null default 'pending' check (status in ('pending', 'approved', 'rejected', 'guest', 'cancelled', 'revoked')),
   decided_by        text,
   decided_at        timestamptz,

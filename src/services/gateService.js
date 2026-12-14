@@ -68,7 +68,7 @@ const gateAdminChannelOf = (config) => (config && (config.gateAdminChannelId || 
 
 // A join request as the bot reads it: the old document shape (_id, discordId, displayName from the member row, camelCase fields).
 const REQUEST_SQL = `select g.id as "_id", g.guild_id as "guildId", m.discord_id as "discordId", m.display_name as "displayName",
-  g.game_name as "gameName", g.game_name_free as "gameNameFree", g.class_name as "className", g.game_uid as "gameUid", g.status, g.decided_by as "decidedBy",
+  g.game_name as "gameName", g.game_name_free as "gameNameFree", g.class_name as "className", g.game_uid as "gameUid", g.target, g.status, g.decided_by as "decidedBy",
   g.decided_at as "decidedAt", g.reason, g.admin_channel_id as "adminChannelId", g.admin_message_id as "adminMessageId",
   g.created_at as "createdAt", g.updated_at as "updatedAt"
   from gate_requests g join discord_members m on m.id = g.member_id`;
@@ -143,8 +143,8 @@ async function createPending(data) {
         ? null
         : await db.one('select id from game_characters where guild_id = $1 and name_key = $2 and left_at is null', [data.guildId, nameKey(data.gameName) || `#${data.gameName}`]);
       await db.q(
-        `insert into gate_requests (id, guild_id, member_id, character_id, game_name, game_name_free, class_name, game_uid, status) values ($1, $2, $3, $4, $5, $6, $7, $8, 'pending')`,
-        [id, data.guildId, mid, ch ? ch.id : null, data.gameName, !!data.gameNameFree, data.className || '', data.gameUid || null]
+        `insert into gate_requests (id, guild_id, member_id, character_id, game_name, game_name_free, class_name, game_uid, target, status) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending')`,
+        [id, data.guildId, mid, ch ? ch.id : null, data.gameName, !!data.gameNameFree, data.className || '', data.gameUid || null, data.target === 'branch' ? 'branch' : 'war']
       );
     });
     return { request: await db.one(`${REQUEST_SQL} where g.id = $1`, [id]), created: true };
@@ -214,6 +214,11 @@ function revoke(id, { by = null, reason = '', at = new Date() } = {}) {
   return updateWhere(id, `status = 'approved'`, [], decision('revoked', { by, reason, at }));
 }
 
+// The guild the request goes to: changed by a manager who approves into the other guild than the applicant picked.
+async function setTarget(id, target) {
+  return res((await db.q('update gate_requests set target = $2 where id = $1 returning id', [String(id), target === 'branch' ? 'branch' : 'war'])).length);
+}
+
 async function setCard(id, channelId, messageId) {
   return res((await db.q('update gate_requests set admin_channel_id = $2, admin_message_id = $3 where id = $1 returning id', [String(id), channelId, messageId])).length);
 }
@@ -245,5 +250,6 @@ module.exports = {
   revoke,
   reopen,
   decidePendingOf,
+  setTarget,
   setCard,
 };

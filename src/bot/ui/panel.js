@@ -236,6 +236,9 @@ function buildGateSetupView(config, note, ctx = {}) {
     '• Tên có trong danh sách game: bot tự duyệt, cấp role thành viên + role phái. Quản lý nhận thẻ có nút ↩️ Thu hồi.',
     '• Tên tự gõ: chờ quản lý duyệt.',
     config.guestRoleId ? `🤝 Vào làm khách: **BẬT** (ai bấm cũng tự nhận role <@&${config.guestRoleId}>, không cần duyệt). Bấm 📌 để bảng cổng vào hiện nút.` : '🤝 Vào làm khách: **TẮT** (chọn role khách bên dưới để bật)',
+    config.gateBranchRoleId
+      ? `🌿 Bang nhánh: **BẬT** (form xin vào có thêm lựa chọn Bang chiến / Bang nhánh; người vào bang nhánh nhận role thành viên + <@&${config.gateBranchRoleId}>)`
+      : '🌿 Bang nhánh: **TẮT** (chọn role bang nhánh bên dưới để form xin vào có thêm lựa chọn Bang chiến / Bang nhánh)',
     config.gateAutoApprove !== false ? '🤖 Tự duyệt: **BẬT** (tên có trong danh sách game vào ngay)' : '✋ Tự duyệt: **TẮT** (mọi yêu cầu chờ quản lý duyệt)',
     isOn(config, 'gate') ? '🟢 Cổng đang **BẬT**' : '⚪ Cổng đang **TẮT** (bảng vẫn dùng được khi đã đăng, nhưng nút báo cổng đang tắt; bật lại ở 🧩 Tính năng)',
     config.gateChannelId ? channelLine('Kênh cổng vào', config.gateChannelId, ctx.guild) : '⚠️ Kênh cổng vào: _chưa chọn_',
@@ -256,12 +259,35 @@ function buildGateSetupView(config, note, ctx = {}) {
       new ActionRowBuilder().addComponents(stranger),
       new ActionRowBuilder().addComponents(guest),
       new ActionRowBuilder().addComponents(
-        button('setup:gatewelcome', '✏️ Lời chào'),
         button('setup:gateauto', config.gateAutoApprove !== false ? '✋ Tắt tự duyệt' : '🤖 Bật tự duyệt'),
         button('setup:gatetoggle', isOn(config, 'gate') ? '⏸ Tắt cổng' : '▶ Bật cổng', isOn(config, 'gate') ? ButtonStyle.Danger : ButtonStyle.Success),
         button('setup:gatepost', '📌 Đăng / làm mới bảng cổng vào', ButtonStyle.Success, !config.gateChannelId),
+        button('setup:gatepage', '🌿 Bang nhánh'),
         button('setup:main', '↩ Quay lại')
       ),
+    ],
+  };
+}
+
+// The second 🚪 page (ctx.view === 'gate2'): the branch role and ✏️ Lời chào — the gate page's five rows are full.
+function buildGatePage2View(config, note) {
+  const branch = new RoleSelectMenuBuilder().setCustomId('setup:gatebranchrole').setPlaceholder('Role bang nhánh (người xin chọn Bang nhánh nhận thêm role này). Để trống = form chỉ có bang chiến').setMinValues(0).setMaxValues(1);
+  if (config.gateBranchRoleId) branch.setDefaultRoles(config.gateBranchRoleId);
+  const lines = [
+    '**🚪 Cổng vào · Bang nhánh**',
+    'Người xin chọn **Bang chiến** hoặc **Bang nhánh**; quản lý vẫn đổi được khi duyệt.',
+    config.gateBranchRoleId
+      ? `🌿 Bang nhánh: **BẬT** — người vào bang nhánh nhận role thành viên + <@&${config.gateBranchRoleId}>.`
+      : '🌿 Bang nhánh: **TẮT** — chọn role bên dưới để form xin vào có thêm lựa chọn Bang nhánh.',
+    `✏️ Lời chào: thành viên ${config.gateWelcomeMember ? 'tuỳ chỉnh' : 'mặc định'}${config.gateGuildName ? `, tên bang "${truncate(config.gateGuildName, 40)}"` : ''}`,
+  ];
+  if (note) lines.push('', note);
+  return {
+    content: truncate(lines.join('\n'), 2000),
+    allowedMentions: { parse: [] },
+    components: [
+      new ActionRowBuilder().addComponents(branch),
+      new ActionRowBuilder().addComponents(button('setup:gatewelcome', '✏️ Lời chào'), button('setup:gateview', '↩ Cổng vào'), button('setup:main', '↩ Quay lại')),
     ],
   };
 }
@@ -364,6 +390,7 @@ function buildSetupView(config, note, ctx = {}) {
   if (ctx.view === 'feat') return buildFeaturesSetupView(config, note);
   if (ctx.view === 'adv') return buildAdvancedSetupView(config, note, ctx);
   if (ctx.view === 'gate') return buildGateSetupView(config, note, ctx);
+  if (ctx.view === 'gate2') return buildGatePage2View(config, note);
   if (ctx.view === 'gn') return buildGnSetupView(config, note, ctx);
   if (ctx.view === 'mb') return buildMailSetupView(config, note, ctx);
   if (ctx.view === 'ev') return buildEventSetupView(config, note, ctx);

@@ -116,6 +116,12 @@ gateService.revoke = async (id, { by = null, reason = '' } = {}) => {
   return { ...r };
 };
 gateService.setCard = async (id, channelId, messageId) => Object.assign(reqs.find((x) => String(x._id) === String(id)), { adminChannelId: channelId, adminMessageId: messageId });
+// a manager approving into the other guild records it on the request
+gateService.setTarget = async (id, target) => {
+  const r = reqs.find((x) => String(x._id) === String(id));
+  if (r) r.target = target;
+  return { matchedCount: r ? 1 : 0 };
+};
 
 const gate = require('../src/bot/interactions/gate');
 const ui = require('../src/bot/ui/gate');
@@ -371,7 +377,7 @@ describe('the /setup 🚪 Cổng vào sub-view and its health checks', () => {
     const guild = guildFor({});
     const v = buildSetupView(config, null, { view: 'gate', guild, health: gateHealth(config, guild) });
     const { rows } = assertMessage(v);
-    assert.deepEqual(rows.map((r) => r.components.map((c) => c.custom_id)), [['setup:gatechan'], ['setup:gateadmin'], ['setup:gatestranger'], ['setup:gateguestrole'], ['setup:gatewelcome', 'setup:gateauto', 'setup:gatetoggle', 'setup:gatepost', 'setup:main']]);
+    assert.deepEqual(rows.map((r) => r.components.map((c) => c.custom_id)), [['setup:gatechan'], ['setup:gateadmin'], ['setup:gatestranger'], ['setup:gateguestrole'], ['setup:gateauto', 'setup:gatetoggle', 'setup:gatepost', 'setup:gatepage', 'setup:main']]);
     assert.ok(!JSON.stringify(rows).includes('"setup:gateguest"') && !JSON.stringify(rows).includes('gatepending'), 'the retired selects stay retired');
     const guestRow = rows[3].components[0];
     assert.deepEqual([guestRow.min_values, guestRow.max_values, guestRow.placeholder], [0, 1, 'Role khách (người bấm 🤝 Vào làm khách tự nhận). Để trống = không có nút']);
@@ -387,8 +393,8 @@ describe('the /setup 🚪 Cổng vào sub-view and its health checks', () => {
     assert.deepEqual(assertMessage(withGuest).rows[3].components[0].default_values, [{ id: 'r-guest', type: 'role' }]);
     const off = buildSetupView({ ...config, gateEnabled: false, gateChannelId: null }, null, { view: 'gate', guild });
     const offRows = assertMessage(off).rows;
-    assert.equal(offRows[4].components[2].label, '▶ Bật cổng');
-    assert.equal(offRows[4].components[3].disabled, true, 'nothing to post without a gate channel');
+    assert.equal(offRows[4].components[1].label, '▶ Bật cổng');
+    assert.equal(offRows[4].components[2].disabled, true, 'nothing to post without a gate channel');
     assert.match(off.content, /⚪ Cổng đang \*\*TẮT\*\*/);
   });
   it('the admin-channel select falls back to the admin channel and says so', () => {
@@ -772,7 +778,7 @@ describe('gate:member', () => {
     config.pendingRoleId = 'r-pending'; // legacy field: never read
     const { w, request, card, sendLog } = await sendRequest({ classIndex: 1 });
     assert.equal(reqs.length, 1);
-    assert.deepEqual({ ...request, _id: undefined }, { _id: undefined, guildId: GUILD, discordId: USER, displayName: 'Beta Boss', gameName: 'Beta Boss', gameNameFree: false, className: 'Tố Vấn', gameUid: UID, adminChannelId: 'c-admin', status: 'pending', reason: '', adminMessageId: 'msg-1' });
+    assert.deepEqual({ ...request, _id: undefined }, { _id: undefined, guildId: GUILD, discordId: USER, displayName: 'Beta Boss', gameName: 'Beta Boss', gameNameFree: false, className: 'Tố Vấn', gameUid: UID, adminChannelId: 'c-admin', target: 'war', status: 'pending', reason: '', adminMessageId: 'msg-1' });
     assert.deepEqual(w.rec.roleCalls, [], 'no role is added or removed on send');
     assert.ok(card);
     assert.ok(!last(sendLog).content.includes('Chờ duyệt'));
@@ -1509,7 +1515,7 @@ describe('H1: the class role the bot hands out must be safe', () => {
     assert.deepEqual(PRIVILEGED, PERMS.map((n) => PermissionFlagsBits[n]));
   });
   it('no Khách / Chờ duyệt kinds, texts or checks remain', () => {
-    assert.deepEqual(Object.keys(KIND_LABEL), ['member', 'class', 'stranger', 'guest']);
+    assert.deepEqual(Object.keys(KIND_LABEL), ['member', 'class', 'stranger', 'guest', 'branch']);
     assert.ok(!('same_role' in PROBLEM_TEXT) && !('is_member' in PROBLEM_TEXT));
   });
   it('a plain class role is fine; the same role with ANY of the seventeen permissions is refused for class', () => {
@@ -2021,5 +2027,202 @@ describe('👤 role Người lạ (strangerRoleId)', () => {
     const w = strangerWorld();
     assert.ok(gateHealth(config, w.guild).some((l) => l.ok && /Người lạ/.test(l.text)));
     assert.equal(require('../src/bot/gateRoles').roleProblem(w.guild, 'r-member', { ...config, strangerRoleId: 'r-member' }, 'stranger'), 'same_as_member');
+  });
+});
+
+describe('🌿 bang nhánh (gateBranchRoleId)', () => {
+  const BRANCH = { id: 'r-branch', name: 'Chi Nhánh', position: 2, managed: false };
+  const branchWorld = (opts = {}) => {
+    const w = world({ members: [[ADMIN, 'Quản Lý', []]], ...opts });
+    w.roles.set('r-branch', BRANCH);
+    return w;
+  };
+  const withBranch = () => {
+    config.gateBranchRoleId = 'r-branch';
+  };
+  // the one-form path with the guild select filled in: 'Gamma' is a roster name (class Thiết Y has the r-ty role)
+  const formSend = async (w, target) => {
+    const x = interactionOf(w, { fields: { name: 'Gamma', uid: UID }, fromMessage: false });
+    x.i.fields.getStringSelectValues = (k) => (k === 'target' ? [target] : ['0']);
+    await gate.handle(x.i, ['gate', 'join']);
+    return { request: reqs.at(-1), card: w.rec.sent.filter((s) => s[0] === 'c-admin').pop()[1], sendLog: x.log };
+  };
+  const press = (w, card, action) => interactionOf(w, { user: ADMIN, admin: true, message: cardMessageOf(card), fields: { reason: '' } });
+
+  it('no branch role: no guild select in the join form; with one: Bang chiến / Bang nhánh, war preselected', async () => {
+    const plain = world();
+    const a = interactionOf(plain);
+    await gate.handle(a.i, ['gate', 'member']);
+    assert.equal(assertModal(a.log[0][1]).components.length, 3, 'the three usual fields');
+
+    withBranch();
+    const w = branchWorld();
+    const b = interactionOf(w);
+    await gate.handle(b.i, ['gate', 'member']);
+    const m = assertModal(b.log[0][1]);
+    assert.equal(m.components.length, 4);
+    const sel = m.components[3].component;
+    assert.equal(sel.custom_id, 'target');
+    assert.deepEqual(sel.options.map((o) => [o.value, o.label]), [['war', '⚔️ Bang Thử Nghiệm'], ['branch', '🌿 Chi Nhánh']]);
+    assert.deepEqual(sel.options.filter((o) => o.default).map((o) => o.value), ['war']);
+    const branchPick = interactionOf(w, { fields: { name: 'Gamma', uid: UID }, fromMessage: false });
+    branchPick.i.fields.getStringSelectValues = (k) => (k === 'target' ? ['branch'] : ['0']);
+    await gate.handle(branchPick.i, ['gate', 'join']);
+    const retry = last(branchPick.log);
+    if (retry.content && /⚠️/.test(retry.content)) assert.fail('the branch pick should not need a retry');
+  });
+
+  it('a branch pick is recorded on the request, shown on the card, and managers get both approve buttons', async () => {
+    withBranch();
+    const w = branchWorld();
+    const { request, card } = await formSend(w, 'branch');
+    assert.equal(request.target, 'branch');
+    const v2 = assertV2Message(card, { forCreate: true });
+    assert.match(v2.text, /🌿 Vào \*\*bang nhánh\*\*/);
+    assert.deepEqual(v2.buttons.map((b) => b.custom_id), [`gate:ok:${request._id}`, `gate:okb:${request._id}`, `gate:no:${request._id}`]);
+    assert.deepEqual(v2.buttons.map((b) => b.label), ['✅ Duyệt bang nhánh', '⚔️ Duyệt bang chiến', '❌ Từ chối']);
+  });
+
+  it('✅ Duyệt of a branch request gives member + class + branch roles, in ONE call, and the DM says bang nhánh', async () => {
+    withBranch();
+    const w = branchWorld();
+    const { request, card } = await formSend(w, 'branch');
+    const before = w.rec.roleCalls.length;
+    const { i, log } = press(w, card);
+    await gate.handle(i, ['gate', 'ok', String(request._id)]);
+    assert.deepEqual(w.rec.roleCalls.slice(before).map((c) => c.slice(0, 3)), [['add', USER, ['r-member', 'r-ty', 'r-branch']]]);
+    assert.equal(request.status, 'approved');
+    assert.equal(request.target, 'branch');
+    assert.match(w.rec.dms[0][1].content, /^🌿 Bạn vào \*\*bang nhánh\*\*/);
+    const v2 = assertV2Message(last(log));
+    assert.doesNotMatch(v2.text, /🔀/, 'approved as picked: no switch note');
+  });
+
+  it('⚔️/🌿 the other-guild button switches the approval, records it, and says so on the card', async () => {
+    withBranch();
+    const w = branchWorld();
+    const { request, card } = await formSend(w, 'war');
+    const { i, log } = press(w, card);
+    await gate.handle(i, ['gate', 'okb', String(request._id)]);
+    assert.equal(request.target, 'branch');
+    assert.ok(w.rec.roleCalls.some((c) => c[0] === 'add' && c[1] === USER && c[2].includes('r-branch')), 'the branch role was given');
+    assert.match(assertV2Message(last(log)).text, /🔀 Đã duyệt vào \*\*bang nhánh\*\* thay cho lựa chọn/);
+
+    const w2 = branchWorld();
+    const second = await formSend(w2, 'branch');
+    const { i: i2, log: log2 } = press(w2, second.card);
+    await gate.handle(i2, ['gate', 'okb', String(second.request._id)]);
+    assert.equal(second.request.target, 'war');
+    assert.ok(w2.rec.roleCalls.some((c) => c[0] === 'add' && c[1] === USER && !c[2].includes('r-branch')), 'no branch role into the war guild');
+    assert.match(assertV2Message(last(log2)).text, /🔀 Đã duyệt vào \*\*bang chiến\*\*/);
+  });
+
+  it('the bot auto-approves a roster name into the branch too (branch role included)', async () => {
+    withBranch();
+    config.gateAutoApprove = true;
+    const w = branchWorld();
+    const { request, card } = await formSend(w, 'branch');
+    assert.equal(request.status, 'approved');
+    assert.equal(request.decidedBy, 'auto');
+    assert.ok(w.rec.roleCalls.some((c) => c[0] === 'add' && c[2].includes('r-member') && c[2].includes('r-branch')));
+    assert.match(assertV2Message(card, { forCreate: true }).text, /🌿 Vào \*\*bang nhánh\*\*/);
+  });
+
+  it('↩️ Thu hồi of a branch member removes the branch role too; a war member keeps it', async () => {
+    withBranch();
+    const w = branchWorld();
+    const { request, card } = await formSend(w, 'branch');
+    const { i } = press(w, card);
+    await gate.handle(i, ['gate', 'ok', String(request._id)]);
+    const { i: rv } = interactionOf(w, { user: ADMIN, admin: true, fields: { reason: '' }, message: cardMessageOf(card) });
+    await gate.handle(rv, ['gate', 'rvModal', String(request._id)]);
+    const removed = w.rec.roleCalls.filter((c) => c[0] === 'remove').pop();
+    assert.ok(removed[2].includes('r-member') && removed[2].includes('r-branch'));
+
+    const w2 = branchWorld();
+    const war = await formSend(w2, 'war');
+    const { i: i2 } = press(w2, war.card);
+    await gate.handle(i2, ['gate', 'ok', String(war.request._id)]);
+    const { i: rv2 } = interactionOf(w2, { user: ADMIN, admin: true, fields: { reason: '' }, message: cardMessageOf(war.card) });
+    await gate.handle(rv2, ['gate', 'rvModal', String(war.request._id)]);
+    const removed2 = w2.rec.roleCalls.filter((c) => c[0] === 'remove').pop();
+    assert.ok(!removed2[2].includes('r-branch'), 'a war member never had the branch role');
+  });
+
+  it('a branch request cannot be approved without a branch role: stays pending, card keeps its buttons', async () => {
+    withBranch();
+    config.gateBranchRoleId = null; // the owner cleared it while the request waited
+    const w = branchWorld();
+    config.gateBranchRoleId = 'r-branch';
+    const { request, card } = await formSend(w, 'branch');
+    config.gateBranchRoleId = null;
+    const { i, log } = press(w, card);
+    await gate.handle(i, ['gate', 'ok', String(request._id)]);
+    assert.equal(request.status, 'pending');
+    assert.match(assertV2Message(last(log)).text, /Chưa chọn role bang nhánh/);
+    assert.deepEqual(w.rec.roleCalls, []);
+  });
+
+  it('the /setup health names the branch role; the member role itself is refused', () => {
+    withBranch();
+    const w = branchWorld();
+    assert.ok(gateHealth(config, w.guild).some((h) => h.ok && /Role \*\*Bang nhánh\*\*: <@&r-branch>/.test(h.text)));
+    config.gateBranchRoleId = 'r-member';
+    assert.ok(gateHealth(config, w.guild).some((h) => !h.ok && /Bang nhánh.*trùng role Thành viên/.test(h.text)));
+  });
+
+  it('the second 🚪 page holds the branch select + ✏️ Lời chào; the gate page links to it', () => {
+    withBranch();
+    const page = buildSetupView(config, null, { view: 'gate2' });
+    const { rows } = assertMessage(page);
+    assert.deepEqual(rows.map((r) => r.components.map((c) => c.custom_id)), [['setup:gatebranchrole'], ['setup:gatewelcome', 'setup:gateview', 'setup:main']]);
+    assert.deepEqual(rows[0].components[0].default_values, [{ id: 'r-branch', type: 'role' }]);
+    assert.match(page.content, /🌿 Bang nhánh: \*\*BẬT\*\*/);
+    const gatePage = buildSetupView(config, null, { view: 'gate' });
+    assert.ok(assertMessage(gatePage).rows.some((r) => r.components.some((c) => c.custom_id === 'setup:gatepage')));
+  });
+});
+
+describe('/setup 🌿 role bang nhánh select', () => {
+  let writes;
+  let fresh;
+  beforeEach(() => {
+    writes = [];
+    guildConfigService.updateConfig = async (_id, patch) => {
+      writes.push(patch);
+      config = { ...config, ...patch };
+      return config;
+    };
+    guildConfigService.getOrCreateConfig = async () => config;
+    delete require.cache[require.resolve('../src/bot/interactions/setup')];
+    fresh = require('../src/bot/interactions/setup');
+  });
+  const pick = async (w, values) => {
+    const { i, log } = interactionOf(w, { user: ADMIN, admin: true, values });
+    await fresh.handle(i, ['setup', 'gatebranchrole']);
+    return last(log);
+  };
+  it('saves a safe role on the second gate page and clearing it turns the branch choice off', async () => {
+    const w = world();
+    w.roles.set('r-branch', { id: 'r-branch', name: 'Chi Nhánh', position: 2, managed: false });
+    const view = await pick(w, ['r-branch']);
+    assert.deepEqual(writes.pop(), { gateBranchRoleId: 'r-branch' });
+    assert.match(view.content, /🌿 Bang nhánh: \*\*BẬT\*\*/);
+    assert.deepEqual(jsonRows(view).map((r) => r.components.map((c) => c.custom_id)), [['setup:gatebranchrole'], ['setup:gatewelcome', 'setup:gateview', 'setup:main']]);
+    await pick(w, []);
+    assert.deepEqual(writes.pop(), { gateBranchRoleId: null });
+    assert.equal(config.gateBranchRoleId, null);
+  });
+  it('refuses @everyone, a bot role and the member role; nothing is saved; the page survives a missing role', async () => {
+    const w = world();
+    for (const [id, re] of [[GUILD, /@everyone/], ['r-bot', /role của bot/], ['r-member', /trùng role Thành viên/]]) {
+      const view = await pick(w, [id]);
+      assert.match(view.content, new RegExp(`Role bang nhánh <@&${id}> chưa lưu`));
+      assert.match(view.content, re, id);
+    }
+    assert.deepEqual(writes, []);
+    config = { ...config, gateBranchRoleId: 'r-gone' };
+    const view = await pick(w, []);
+    assert.match(view.content, /Bang nhánh: \*\*TẮT\*\*/);
   });
 });

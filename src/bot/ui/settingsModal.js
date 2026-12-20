@@ -44,16 +44,18 @@ function buildSettingsModal(config, styles) {
 }
 
 // `values` = { deadline, war } strings: deadline prefill and the war window shown in the field description.
-// scrim = the weekly scrim: same form, its own title.
+// scrim = the weekly scrim; branch = the branch guild's war: same form, their own titles.
 function buildCreateModal(values) {
+  const branch = Boolean(values.branch);
+  const label = values.scrim ? 'Scrim' : branch ? 'Bang nhánh' : 'Bang chiến';
   return new ModalBuilder()
-    .setCustomId(values.scrim ? 'adm:scrim' : 'adm:createModal')
-    .setTitle(values.scrim ? 'Tạo scrim' : 'Tạo bang chiến')
+    .setCustomId(branch ? 'adm:branch' : values.scrim ? 'adm:scrim' : 'adm:createModal')
+    .setTitle(branch ? 'Tạo bang nhánh' : values.scrim ? 'Tạo scrim' : 'Tạo bang chiến')
     .addLabelComponents(
       textField('deadline', 'Hạn chốt đăng ký (dd/mm HH:mm)', {
         value: values.deadline,
         maxLength: 20,
-        description: values.war ? `Giờ Việt Nam. ${values.scrim ? 'Scrim' : 'Bang chiến'}: ${values.war}` : 'Giờ Việt Nam, vd: 25/12 18:00',
+        description: values.war ? `Giờ Việt Nam. ${label}: ${values.war}` : 'Giờ Việt Nam, vd: 25/12 18:00',
       })
     );
 }

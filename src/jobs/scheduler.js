@@ -77,24 +77,24 @@ async function whereOn(events, key) {
   return kept;
 }
 
-// Member ids who have not registered and may register for this event: the member role (when set) AND one of the roles the kind
-// allows (when the guild restricted registration). null if members cannot be fetched.
+// Member ids who have not registered and may register for this event: the member role (when set) AND the eligibility rules
+// of the event (war roles / branch role / scrim roles). null if members cannot be fetched.
 let fallbackErr = null; // why the last missingMemberIds returned null (for the sched.remind line)
-async function missingMemberIds(client, event, memberRoleId, eligibleRoleIds) {
+async function missingMemberIds(client, event, config) {
   fallbackErr = null;
   try {
     const guild = await client.guilds.fetch(event.guildId);
     const { complete, members, error } = await ensureMembers(guild, { force: true });
     if (!complete) throw error;
     const registered = new Set((await listRegistrations(event._id)).map((r) => r.discordId));
+    const branchEvent = warService.kindOf(event) === 'war' && warService.sideOf(event) === 'branch';
     return members
-      .filter(
-        (m) =>
-          !m.user.bot &&
-          (!memberRoleId || m.roles.cache.has(memberRoleId)) &&
-          (!eligibleRoleIds.length || eligibleRoleIds.some((id) => m.roles.cache.has(id))) &&
-          !registered.has(m.id)
-      )
+      .filter((m) => {
+        if (m.user.bot || registered.has(m.id)) return false;
+        const roleIds = m.roles && m.roles.cache ? [...m.roles.cache.keys()] : [];
+        if (!branchEvent && config.memberRoleId && !roleIds.includes(config.memberRoleId)) return false;
+        return warService.memberEligible(config, roleIds, event);
+      })
       .map((m) => m.id);
   } catch (err) {
     console.warn(`[scheduler] cannot fetch members of ${event.guildId} (Server Members Intent on?):`, err.message);
@@ -114,10 +114,8 @@ async function sendReminder(client, event) {
   const link = warService.messageLink(event);
   const header = `⏰ **${event.title}** sắp hết hạn đăng ký (${discordTs(new Date(event.deadlineAt), 'R')}).${link ? ` Đăng ký tại: ${link}` : ''}`;
 
-  const memberRoleId = config && config.memberRoleId;
-  const eligibleRoleIds = warService.eligibleRoleIdsOf(config, event);
-  const tracked = Boolean(memberRoleId || eligibleRoleIds.length);
-  const ids = tracked ? await missingMemberIds(client, event, memberRoleId, eligibleRoleIds) : null;
+  const tracked = warService.tracksEvent(config, event);
+  const ids = tracked ? await missingMemberIds(client, event, config) : null;
   if (ids === null) {
     await channel.send({ content: header, allowedMentions: { parse: [] } });
     // no mentions: no role to track, or the member list could not be fetched
@@ -170,10 +168,11 @@ function findUnposted(events) {
 async function autoCreate(client, now) {
   await retryPendingSaves();
   const configs = await listScheduledConfigs();
-  // Per cycle kind, so a scrim that fails to post never blocks the war (and the other way round).
-  const backoffKey = (config, kind) => `${config.guildId}:${kind}`;
-  async function post(config, kind, event, at, verb, result) {
+  // Per cycle kind/side, so a failed post never blocks another kind (or the other guild's war).
+  const backoffKey = (config, kind, side) => `${config.guildId}:${kind}${side === 'branch' ? '-branch' : ''}`;
+  async function post(config, kind, side, event, at, verb, result) {
     let posted;
+    const logKind = side === 'branch' ? `${kind}-branch` : kind;
     try {
       if (event.postAttemptAt) {
         console.warn(`[scheduler] event ${event._id}: an earlier post attempt left no saved message id; an older untracked message may exist in the channel`);
@@ -181,36 +180,40 @@ async function autoCreate(client, now) {
       posted = await postWarMessage(client, config, event);
       if (!posted) return; // another tick/process holds the claim
     } catch (err) {
-      postBackoff.set(backoffKey(config, kind), new Date(at.getTime() + POST_BACKOFF_MS));
-      logEvent('sched', 'create', { kind, result: 'skipped', reason: 'post_failed', why: postFailureReason(err), backoffMin: POST_BACKOFF_MS / 60000, eid: String(event._id), guild: config.guildId, err });
-      console.error(`[scheduler] guild ${config.guildId}: cannot post the ${kind} message (${postFailureReason(err)}); retrying in 30 minutes`);
+      postBackoff.set(backoffKey(config, kind, side), new Date(at.getTime() + POST_BACKOFF_MS));
+      logEvent('sched', 'create', { kind: logKind, result: 'skipped', reason: 'post_failed', why: postFailureReason(err), backoffMin: POST_BACKOFF_MS / 60000, eid: String(event._id), guild: config.guildId, err });
+      console.error(`[scheduler] guild ${config.guildId}: cannot post the ${logKind} message (${postFailureReason(err)}); retrying in 30 minutes`);
       return;
     }
     console.log(`[scheduler] ${verb} "${event.title}" in guild ${config.guildId}`);
-    logEvent('sched', 'create', { kind, result, eid: String(event._id), guild: config.guildId, idSaved: posted.saved !== false });
+    logEvent('sched', 'create', { kind: logKind, result, eid: String(event._id), guild: config.guildId, idSaved: posted.saved !== false });
     schedulePanelRefresh(client, config.guildId); // the dashboard shows the new event
     await openPing.sendOpenPing(client, config, posted).catch((err) => console.error('[scheduler] open ping:', err && err.message)); // never affects the war post
   }
 
-  // One cycle (war or scrim): post a message that was never sent, else create the event when its window is open.
-  async function autoCreateOne(config, kind, cycle, title, remindAt, windowMs) {
-    const sameKind = (e) => warService.kindOf(e) === kind;
+  // One cycle (war or scrim, per side): post a message that was never sent, else create the event when its window is open.
+  async function autoCreateOne(config, kind, side, cycle, title, remindAt, windowMs) {
+    const sameKind = (e) => warService.kindOf(e) === kind && (kind !== 'war' || warService.sideOf(e) === side);
     const events = (await warService.listActiveEvents(config.guildId)).filter(sameKind);
     const unposted = findUnposted(events);
-    if (unposted) return post(config, kind, unposted, now, 'posted the missing war message of', 'posted_missing');
+    if (unposted) return post(config, kind, side, unposted, now, 'posted the missing war message of', 'posted_missing');
     if (!warService.shouldAutoCreate(cycle, now, events)) return;
-    if (await warService.findEventByStart(config.guildId, cycle.warStart, windowMs)) return; // same check as the admin path, incl. a finished (done) war
+    const filter = kind === 'scrim' ? { kind: 'scrim', side: 'main' } : { kind: 'war', side };
+    if (await warService.findEventByStart(config.guildId, cycle.warStart, windowMs, filter)) return; // same check as the admin path, incl. a finished (done) war
     let event;
     try {
-      event = await warService.createEvent({ guildId: config.guildId, title, startAt: cycle.warStart, deadlineAt: cycle.deadline, remindAt, auto: true });
+      const data = { guildId: config.guildId, title, startAt: cycle.warStart, deadlineAt: cycle.deadline, remindAt, auto: true };
+      if (side === 'branch') data.side = 'branch';
+      event = await warService.createEvent(data);
     } catch (err) {
       if (db.isUniqueViolation(err)) {
-        logEvent('sched', 'create', { kind, result: 'skipped', reason: 'duplicate', guild: config.guildId }); // another tick/process already created it
+        const logKind = side === 'branch' ? `${kind}-branch` : kind;
+        logEvent('sched', 'create', { kind: logKind, result: 'skipped', reason: 'duplicate', guild: config.guildId }); // another tick/process already created it
         return;
       }
       throw err;
     }
-    await post(config, kind, event, now, 'auto-created', 'created');
+    await post(config, kind, side, event, now, 'auto-created', 'created');
   }
 
   await each('create', configs, async (config) => {
@@ -219,14 +222,21 @@ async function autoCreate(client, now) {
     // The weekly war (unchanged: relative lock time).
     if (!postBackoff.get(backoffKey(config, 'war')) || now >= postBackoff.get(backoffKey(config, 'war'))) {
       const cycle = warService.computeCycle(sc, now);
-      await autoCreateOne(config, 'war', cycle, warService.buildTitle(cycle.warStart, sc),
+      await autoCreateOne(config, 'war', 'main', cycle, warService.buildTitle(cycle.warStart, sc),
+        warService.remindAtFor(cycle.deadline, sc.remindBeforeHours, now), warService.DUPLICATE_WINDOW);
+    }
+
+    // The weekly branch war: same schedule and cycle as the main war, its own event / channel.
+    if (warService.branchWarEnabled(config) && (!postBackoff.get(backoffKey(config, 'war', 'branch')) || now >= postBackoff.get(backoffKey(config, 'war', 'branch')))) {
+      const cycle = warService.computeCycle(sc, now);
+      await autoCreateOne(config, 'war', 'branch', cycle, warService.buildTitle(cycle.warStart, sc, 'branch'),
         warService.remindAtFor(cycle.deadline, sc.remindBeforeHours, now), warService.DUPLICATE_WINDOW);
     }
 
     // The weekly scrim: its own switch and cycle (absolute lock time).
     if (sc.scrim && sc.scrim.enabled && (!postBackoff.get(backoffKey(config, 'scrim')) || now >= postBackoff.get(backoffKey(config, 'scrim')))) {
       const cycle = warService.computeScrimCycle(sc.scrim, now);
-      await autoCreateOne(config, 'scrim', cycle, warService.buildScrimTitle(cycle.warStart, sc.scrim),
+      await autoCreateOne(config, 'scrim', 'main', cycle, warService.buildScrimTitle(cycle.warStart, sc.scrim),
         cycle.remindAt, warService.SCRIM_DUPLICATE_WINDOW);
     }
   });

@@ -92,11 +92,13 @@ function capBlocks(parts, fixedLen, budget) {
 
 const buttonsRow = (...b) => new ActionRowBuilder().addComponents(...b);
 
+const refreshIdOf = (scopeId) => (scopeId ? `adm:unreg:r:${scopeId}` : 'adm:unreg:r');
+
 // A V2 message with just a text (and a way back to the list): the answers of the ping step ("đã đóng", "đã nhắc"...).
 // A V2 message cannot go back to plain content, so even these answers are V2.
-function buildUnregNotice(text, { back = true } = {}) {
+function buildUnregNotice(text, { back = true, scopeId = null } = {}) {
   const parts = [textDisplay(text)];
-  if (back) parts.push(buttonsRow(button('adm:unreg:r', '↩ Quay lại')));
+  if (back) parts.push(buttonsRow(button(refreshIdOf(scopeId), '↩ Quay lại')));
   return v2Payload(parts);
 }
 
@@ -104,9 +106,10 @@ function buildUnregNotice(text, { back = true } = {}) {
 // inGame (Set of discord ids that match somebody in the game roster) null = no roster imported: ONE block. gameNames = Map(id -> game name).
 // trackedCount = people with the member role (tells "everybody registered" from "the role has nobody").
 // confirm = 'in' | 'all' shows the "Nhắc N người?" step instead of the buttons.
-// customIds: adm:unreg:r (refresh / cancel), adm:unregping:<eid>[:g] (ask: all / only the people in the guild), adm:unregok:<eid>[:g]
+// scopeId = the event whose list this is (branch war): its refresh buttons come back to that event's list instead of the main war.
+// customIds: adm:unreg:r[:<eid>] (refresh / cancel), adm:unregping:<eid>[:g] (ask: all / only the people in the guild), adm:unregok:<eid>[:g]
 // (send), adm:gmap (the name-pairing view as a new ephemeral).
-function buildUnregView(event, grouped, { styles, confirm = null, incomplete = false, inGame = null, gameNames = null, memberRoleId = null, roleIds = [], trackedCount = null } = {}) {
+function buildUnregView(event, grouped, { styles, confirm = null, incomplete = false, inGame = null, gameNames = null, memberRoleId = null, roleIds = [], trackedCount = null, scopeId = null } = {}) {
   const eid = String(event._id);
   const split = inGame ? splitByGame(grouped, inGame) : null;
   const stamp = event.deadlineAt ? ` · chốt ${discordTs(new Date(event.deadlineAt), 't')} (${discordTs(new Date(event.deadlineAt), 'R')})` : '';
@@ -151,13 +154,13 @@ function buildUnregView(event, grouped, { styles, confirm = null, incomplete = f
   shown.forEach((b, i) => parts.push(new ContainerBuilder().setAccentColor(b.color).addTextDisplayComponents(textDisplay(texts[i]))));
 
   if (confirm) {
-    parts.push(buttonsRow(button(`adm:unregok:${eid}${confirm === 'in' ? ':g' : ''}`, '✅ Gửi', ButtonStyle.Success), button('adm:unreg:r', 'Huỷ')));
+    parts.push(buttonsRow(button(`adm:unregok:${eid}${confirm === 'in' ? ':g' : ''}`, '✅ Gửi', ButtonStyle.Success), button(refreshIdOf(scopeId), 'Huỷ')));
   } else {
     const off = event.status !== 'open';
     const row = [];
     if (pingTotal > 0) row.push(button(`adm:unregping:${eid}:g`, `📣 Nhắc ${pingTotal} người ở bang`, ButtonStyle.Primary, off));
     if (grouped.total > 0) row.push(button(`adm:unregping:${eid}`, `📣 Nhắc tất cả ${grouped.total}`, pingTotal > 0 ? ButtonStyle.Secondary : ButtonStyle.Primary, off));
-    row.push(button('adm:gmap', '🔗 Ghép tên'), button('adm:unreg:r', '🔄 Làm mới'));
+    row.push(button('adm:gmap', '🔗 Ghép tên'), button(refreshIdOf(scopeId), '🔄 Làm mới'));
     parts.push(buttonsRow(...row));
   }
   return v2Payload(parts);

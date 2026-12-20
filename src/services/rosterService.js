@@ -2,6 +2,7 @@
 // objects) plus ONE aggregation for the join counts.
 const db = require('../db');
 const { classFromRoles } = require('./registrationService');
+const warService = require('./warService');
 
 const NO_CLASS = 'Chưa có role phái';
 
@@ -24,24 +25,29 @@ function memberInfo(member) {
 const STRANGER_NAME = 'ke la mat';
 const plainRole = (s) => String(s || '').normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/gi, 'd').toLowerCase().replace(/\s+/g, ' ').trim();
 const isStranger = (m, config = {}) => Boolean(config.strangerRoleId && (m.roleIds || []).includes(config.strangerRoleId)) || (m.roleNames || []).some((n) => plainRole(n) === STRANGER_NAME);
-// `roleIds` = roles allowed to register for the event of this list (empty = no extra restriction): with several, any of them.
-const tracked = (infos, config, roleIds = []) =>
-  infos.filter(
+// `filter` = an event (eligibility follows the per-guild rules) or legacy `roleIds` = roles allowed to register for the event
+// of this list (empty = no extra restriction): with several, any of them.
+const tracked = (infos, config, filter = []) => {
+  const event = filter && !Array.isArray(filter) ? filter : null;
+  const roleIds = Array.isArray(filter) ? filter : [];
+  const branchEvent = event && warService.kindOf(event) === 'war' && warService.sideOf(event) === 'branch';
+  return infos.filter(
     (m) =>
       !m.bot &&
-      (!config.memberRoleId || m.roleIds.includes(config.memberRoleId)) &&
-      (!roleIds.length || roleIds.some((id) => m.roleIds.includes(id))) &&
+      (branchEvent || !config.memberRoleId || m.roleIds.includes(config.memberRoleId)) &&
+      (event ? warService.memberEligible(config, m.roleIds, event) : !roleIds.length || roleIds.some((id) => m.roleIds.includes(id))) &&
       !isStranger(m, config)
   );
+};
 
 const classOf = (info, config) => classFromRoles(info.roleNames, config.classes || []);
 
 // Tracked members without a registration, grouped by class (config order, "Chưa có role phái" last), names sorted.
-// `roleIds` = roles allowed to register for the event (empty = no extra restriction).
+// `filter` = an event or legacy roleIds (empty = no extra restriction).
 // -> { total, groups: [{ className, label, ids: [], names: [] }] }
-function groupUnregistered(infos, registeredIds, config, roleIds = []) {
+function groupUnregistered(infos, registeredIds, config, filter = []) {
   const reg = registeredIds instanceof Set ? registeredIds : new Set(registeredIds);
-  const missing = tracked(infos, config, roleIds).filter((m) => !reg.has(m.id));
+  const missing = tracked(infos, config, filter).filter((m) => !reg.has(m.id));
   const by = new Map();
   for (const m of missing) {
     const k = classOf(m, config) || null;

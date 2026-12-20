@@ -160,6 +160,21 @@ function makeDb() {
     // nothing). A guild that already trims / renames classes keeps its deliberate choice untouched.
     `update guilds set settings = jsonb_set(settings, '{classes}', (settings->'classes') || '["Huyền Cơ"]'::jsonb)
        where settings->'classes' = '["Thiết Y","Tố Vấn","Huyết Hà","Thần Tương","Toái Mộng","Cửu Linh","Long Ngâm"]'::jsonb`,
+    // War events are told apart by stored kind (war / scrim) and side (main / branch), with a unique key per kind+side+start.
+    "alter table war_events add column if not exists kind text not null default 'war'", // 2026-12-15
+    "alter table war_events add column if not exists side text not null default 'main'",
+    `do $$ begin
+       if not exists (select 1 from pg_constraint where conname = 'war_events_kind_check' and conrelid = 'war_events'::regclass) then
+         alter table war_events add constraint war_events_kind_check check (kind in ('war', 'scrim'));
+       end if;
+       if not exists (select 1 from pg_constraint where conname = 'war_events_side_check' and conrelid = 'war_events'::regclass) then
+         alter table war_events add constraint war_events_side_check check (side in ('main', 'branch'));
+       end if;
+     end $$`,
+    "update war_events set kind = 'scrim' where kind = 'war' and title like 'Scrim %'",
+    "update war_events set side = 'branch' where side = 'main' and title like 'Bang nhánh %'",
+    'alter table war_events drop constraint if exists war_events_guild_id_start_at_key',
+    'create unique index if not exists war_events_guild_kind_side_start on war_events (guild_id, kind, side, start_at)',
   ];
 
   async function ensureSchema() {

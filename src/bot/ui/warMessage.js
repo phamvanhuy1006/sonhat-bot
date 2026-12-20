@@ -9,7 +9,7 @@ const {
 } = require('discord.js');
 const defaults = require('../../../config/defaults');
 const { sameClass, summarize, groupNamesByClass, makeCanon, UNKNOWN_CLASS } = require('../../services/registrationService');
-const { warEnd, eligibleRoleIdsOf } = require('../../services/warService');
+const { warEnd, displayRoleIdsOf } = require('../../services/warService');
 const { discordTs, dayNameOf } = require('../../utils/time');
 const { truncate, packGroups, paginateFields, textDisplay, separator, v2Payload, TK_MARK, TK_LEGEND } = require('./common');
 const { styleOf, optionEmoji, initials, classCodes } = require('../classStyle');
@@ -42,7 +42,7 @@ function buildWarMessage(event, regs, config, styles, { unregistered = null } = 
   const start = new Date(event.startAt);
   const deadline = new Date(event.deadlineAt);
   const statusLine = (STATUS_LINES[event.status] || (() => event.status))(deadline);
-  const eligible = eligibleRoleIdsOf(cfg, event);
+  const eligible = displayRoleIdsOf(cfg, event);
   const eligibleLine = eligible.length ? `\n👥 Đăng ký dành cho ${eligible.map((id) => `<@&${id}>`).join(' ')}` : '';
   const button = (id, label, style, disabled = false) => new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style).setDisabled(disabled);
   const section = (content, accessory) => new SectionBuilder().addTextDisplayComponents(textDisplay(content)).setButtonAccessory(accessory);

@@ -237,6 +237,13 @@ async function handle(interaction, parts) {
       note = values[0] ? '🌿 Đã lưu role bang nhánh. Form xin vào giờ có thêm lựa chọn Bang chiến / Bang nhánh.' : '🌿 Đã tắt lựa chọn bang nhánh.';
       break;
     }
+    case 'branchwarChan': {
+      view = 'gate2';
+      config = await updateConfig(interaction.guildId, { branchWarChannelId: values[0] || null });
+      logEvent('setup', 'channel_set', { ...ixCtx(interaction), select: 'branchwarChan', set: Boolean(values[0]) });
+      note = values[0] ? '🌿 Đã lưu kênh báo danh war bang nhánh.' : '🌿 Đã bỏ kênh riêng: war bang nhánh sẽ đăng chung kênh thông báo.';
+      break;
+    }
     case 'gateguest': // retired role selects of older /setup messages: nothing is saved, the gate view is just redrawn
     case 'gatepending':
       view = 'gate';

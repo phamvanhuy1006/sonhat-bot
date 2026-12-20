@@ -18,14 +18,13 @@ function changedAny(before, after) {
   return false;
 }
 
-const hasAny = (roleIds, roles) => roleIds.some((id) => roles.has(id));
-
 // Roles whose gain / loss can change the war / scrim table or its numbers.
 function relevantIds(config) {
   return new Set([
     ...warService.eligibleRoleIdsOf(config, 'war'),
     ...warService.eligibleRoleIdsOf(config, 'scrim'),
     config.memberRoleId,
+    config.gateBranchRoleId,
   ].filter(Boolean));
 }
 
@@ -41,13 +40,11 @@ async function onMemberRolesChange(oldMember, newMember) {
     const relevant = relevantIds(config);
     if (![...before, ...after].some((id) => before.has(id) !== after.has(id) && relevant.has(id))) return;
     const client = newMember.client || newMember.guild.client || null;
-    const removed = await leaverRegs.dropFromActiveWars(client, newMember.guild.id, (regs, event) => {
+    await leaverRegs.dropFromActiveWars(client, newMember.guild.id, (regs, event) => {
       if (!regs.some((r) => r.discordId === newMember.id)) return [];
-      const need = warService.eligibleRoleIdsOf(config, event);
-      if (!need.length) return []; // no role restriction: losing a role cannot make them ineligible
-      return hasAny(need, after) ? [] : [newMember.id];
+      return warService.memberEligible(config, [...after], event) ? [] : [newMember.id];
     }, 'role_lost');
-    if (removed.length || !client) return; // dropFromActiveWars already refreshed the tables and the dashboard
+    if (!client) return;
     for (const event of await warService.listActiveEvents(newMember.guild.id)) if (event.messageId) scheduleRefresh(client, event._id);
     schedulePanelRefresh(client, newMember.guild.id);
   } catch (err) {
@@ -62,13 +59,11 @@ async function pruneIneligible(client, guild) {
   if (!complete) return [];
   const config = await guildConfigService.getOrCreateConfig(guild.id);
   return leaverRegs.dropFromActiveWars(client, guild.id, (regs, event) => {
-    const need = warService.eligibleRoleIdsOf(config, event);
-    if (!need.length) return [];
     return regs.map((r) => r.discordId).filter((id) => {
       const member = members.get(id);
       if (!member) return false; // left the server: pruneLeavers takes care of them
       const roles = member.roles && member.roles.cache;
-      return Boolean(roles) && !hasAny(need, roles);
+      return Boolean(roles) && !warService.memberEligible(config, [...roles.keys()], event);
     });
   }, 'role_prune');
 }

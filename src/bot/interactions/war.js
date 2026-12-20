@@ -49,22 +49,27 @@ function roleIdsOf(member) {
   return null;
 }
 
-// A guild may restrict registration to some roles (per kind: war / scrim). Empty list = everybody.
+// A guild may restrict registration per kind / guild: scrim roles, war roles for the main guild (excluding the branch
+// role), the branch role for the branch guild.
 function isEligible(member, config, event) {
-  const allowed = warService.eligibleRoleIdsOf(config, event);
-  if (!allowed.length) return true;
   const mine = roleIdsOf(member);
-  return Boolean(mine && allowed.some((id) => mine.includes(id)));
+  return Boolean(mine && warService.memberEligible(config, mine, event));
 }
 
-const roleRefusal = (event, roleIds) =>
-  `🔒 ${warService.kindOf(event) === 'scrim' ? 'Scrim' : 'Bang chiến'} này chỉ dành cho ${roleIds.map((id) => `<@&${id}>`).join(' ')}. Bạn chưa có role phù hợp nên chưa đăng ký được.`;
-const roleRefusalPayload = (event, roleIds) => ({ content: roleRefusal(event, roleIds), allowedMentions: { parse: [] } });
+const roleRefusal = (event, roleIds, config) => {
+  const label = warService.eventLabel(event);
+  const hint =
+    warService.kindOf(event) === 'war' && warService.sideOf(event) === 'main' && warService.isBranchMode(config)
+      ? '\n-# Bạn là thành viên bang nhánh? Đăng ký ở bài Bang nhánh.'
+      : '';
+  return `🔒 ${label} này chỉ dành cho ${roleIds.map((id) => `<@&${id}>`).join(' ')}. Bạn chưa có role phù hợp nên chưa đăng ký được.${hint}`;
+};
+const roleRefusalPayload = (event, roleIds, config) => ({ content: roleRefusal(event, roleIds, config), allowedMentions: { parse: [] } });
 
 // Someone whose linked character left the guild in game cannot register at all (the user's choice, 2026-11-19): nothing is saved.
 const leftGuild = (member) => Boolean(member && member.gameLeftAt);
-const leftRefusal = (gameName) =>
-  `🚪 **${escapeMarkdown(String(gameName || ''))}** không còn trong danh sách bang ở game nên không báo danh bang chiến được.\n-# Đã quay lại bang hoặc đổi tên? Báo quản lý cập nhật danh sách.`;
+const leftRefusal = (gameName, label = 'Bang chiến') =>
+  `🚪 **${escapeMarkdown(String(gameName || ''))}** không còn trong danh sách bang ở game nên không báo danh ${label.toLowerCase()} được.\n-# Đã quay lại bang hoặc đổi tên? Báo quản lý cập nhật danh sách.`;
 
 async function withGameNameNudge(interaction, eventId, reply, status, member) {
   if (status !== 'join' || (member && member.gameName)) return reply;
@@ -125,11 +130,11 @@ async function onStatus(interaction, eventId, status) {
   }
   if (!isEligible(interaction.member, config, event)) {
     logEvent('war', 'register', { ...ixCtx(interaction), eid: eventId, status, result: 'no_role' });
-    return interaction.editReply(roleRefusalPayload(event, warService.eligibleRoleIdsOf(config, event)));
+    return interaction.editReply(roleRefusalPayload(event, warService.displayRoleIdsOf(config, event), config));
   }
   if (leftGuild(member)) {
     logEvent('war', 'register', { ...ixCtx(interaction), eid: eventId, status, result: 'left_guild' });
-    return interaction.editReply(leftRefusal(member.gameName));
+    return interaction.editReply(leftRefusal(member.gameName, warService.sideOf(event) === 'branch' ? 'Bang nhánh' : 'Bang chiến'));
   }
   // Class order: the Discord role (exactly one) -> the saved class -> ask.
   const saved = member && member.className;
@@ -185,14 +190,14 @@ async function onClass(interaction, eventId, status) {
 ${RESERVE_GONE}`, components: [] });
     }
     if (!STATUSES.includes(status)) return interaction.editReply({ content: NOT_FOUND, components: [] });
-    const allowedRoleIds = warService.eligibleRoleIdsOf(config, event);
+    const allowedRoleIds = warService.displayRoleIdsOf(config, event);
     if (!isEligible(interaction.member, config, event)) {
       logEvent('war', 'register', { ...ixCtx(interaction), eid: eventId, status, classFrom: 'asked', result: 'no_role' });
-      return interaction.editReply({ content: `${note}${roleRefusal(event, allowedRoleIds)}`, components: [], allowedMentions: { parse: [] } });
+      return interaction.editReply({ content: `${note}${roleRefusal(event, allowedRoleIds, config)}`, components: [], allowedMentions: { parse: [] } });
     }
     if (leftGuild(memberDoc)) {
       logEvent('war', 'register', { ...ixCtx(interaction), eid: eventId, status, classFrom: 'asked', result: 'left_guild' });
-      return interaction.editReply({ content: `${note}Đã lưu phái ${classLabel(interaction, config, className)}.\n${leftRefusal(memberDoc.gameName)}`, components: [] });
+      return interaction.editReply({ content: `${note}Đã lưu phái ${classLabel(interaction, config, className)}.\n${leftRefusal(memberDoc.gameName, warService.sideOf(event) === 'branch' ? 'Bang nhánh' : 'Bang chiến')}`, components: [] });
     }
     const registered = await register(interaction, event, status, className);
     logEvent('war', 'register', { ...ixCtx(interaction), eid: eventId, status, classFrom: 'asked', result: registered ? 'ok' : 'closed' });

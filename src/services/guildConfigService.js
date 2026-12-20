@@ -247,6 +247,7 @@ function defaultConfig(guildId) {
     guildId,
     announceChannelId: null,
     scrimChannelId: null, // where scrim messages go; null = the announce channel
+    branchWarChannelId: null, // where branch war messages go; null = the announce channel
     adminChannelId: null,
     panelChannelId: null,
     panelMessageId: null,

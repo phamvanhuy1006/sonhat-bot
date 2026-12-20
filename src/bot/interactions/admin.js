@@ -38,11 +38,14 @@ function countsLine(regs) {
 // The match time is fixed by the guild schedule (earliest start in the future); the admin only picks the deadline.
 async function showCreateModal(interaction, config, kind = 'war') {
   const scrim = kind === 'scrim';
+  const branch = kind === 'branch';
   if (scrim && !(config.schedule.scrim && config.schedule.scrim.enabled)) return interaction.reply(eph('⚠️ Scrim đang tắt. Bật ở ⚙️ Cài đặt trước.'));
+  if (branch && !config.gateBranchRoleId) return interaction.reply(eph('⚠️ Chưa chọn role bang nhánh. Dùng /setup → 🚪 Cổng vào → 🌿 Bang nhánh trước.'));
+  if (branch && !config.branchWarChannelId) return interaction.reply(eph('⚠️ Chưa chọn kênh báo danh bang nhánh. Dùng /setup → 🚪 Cổng vào → 🌿 Bang nhánh trước.'));
   const schedule = scrim ? config.schedule.scrim : config.schedule;
   const { warStart, deadline } = scrim ? warService.computeScrimCycle(schedule, new Date()) : warService.computeCycle(schedule, new Date());
   return interaction.showModal(
-    buildCreateModal({ deadline: formatLocalDateTime(deadline), war: warService.formatWarWindow(warStart, schedule), scrim })
+    buildCreateModal({ deadline: formatLocalDateTime(deadline), war: warService.formatWarWindow(warStart, schedule), scrim, branch })
   );
 }
 
@@ -51,10 +54,11 @@ async function showCreateModal(interaction, config, kind = 'war') {
 function existingWeekReply(event, config) {
   const link = warService.messageLink(event);
   const channelId = warService.announceChannelOf(config, event);
+  const label = warService.eventLabel(event);
   const reply = {
     content:
       event.status === 'done'
-        ? `⚠️ Bang chiến tuần này (**${event.title}**) đã kết thúc rồi, không tạo thêm bang chiến mới${link ? ` — ${link}` : ''}`
+        ? `⚠️ ${label} tuần này (**${event.title}**) đã kết thúc rồi, không tạo thêm ${label.toLowerCase()} mới${link ? ` — ${link}` : ''}`
         : `⚠️ Tuần này đã có **${event.title}** (${warService.STATUS_LABELS[event.status] || event.status})${link ? ` — ${link}` : ''}`,
   };
   if (canMove(event, config)) {
@@ -69,18 +73,24 @@ Bài đang ở <#${event.channelId}>, kênh thông báo hiện tại là <#${cha
 
 const canMove = warService.canMoveMessage;
 
-// `kind` = 'war' (the weekly guild war) or 'scrim' (the weekly scrim): same path, different cycle and title.
+// `kind` = 'war' (the weekly guild war), 'branch' (the branch guild's war: same schedule/cycle, own event and channel) or
+// 'scrim' (the weekly scrim): same path, different cycle and title.
 async function onCreateSubmit(interaction, config, kind = 'war') {
   const scrim = kind === 'scrim';
+  const branch = kind === 'branch';
   if (scrim && !(config.schedule.scrim && config.schedule.scrim.enabled)) return interaction.editReply('⚠️ Scrim đang tắt. Bật ở ⚙️ Cài đặt trước.');
-  const channelId = warService.announceChannelOf(config, kind);
+  if (branch && !warService.branchWarEnabled(config)) return interaction.editReply('⚠️ Bang nhánh chưa bật (cần role bang nhánh và kênh báo danh bang nhánh). Dùng /setup → 🚪 Cổng vào → 🌿 Bang nhánh trước.');
+  const channelId = warService.announceChannelOf(config, branch ? 'war-branch' : kind);
   if (!channelId) return interaction.editReply('⚠️ Chưa chọn kênh thông báo. Dùng lệnh /setup trước.');
   const now = new Date();
   const cycle = scrim ? warService.computeScrimCycle(config.schedule.scrim, now) : warService.computeCycle(config.schedule, now);
   const { warStart: startAt } = cycle;
-  const title = scrim ? warService.buildScrimTitle(startAt, config.schedule.scrim) : warService.buildTitle(startAt, config.schedule);
+  const title = scrim
+    ? warService.buildScrimTitle(startAt, config.schedule.scrim)
+    : warService.buildTitle(startAt, config.schedule, branch ? 'branch' : 'main');
   const windowMs = scrim ? warService.SCRIM_DUPLICATE_WINDOW : warService.DUPLICATE_WINDOW;
-  const existing = await warService.findEventByStart(interaction.guildId, startAt, windowMs);
+  const filter = scrim ? { kind: 'scrim', side: 'main' } : { kind: 'war', side: branch ? 'branch' : 'main' };
+  const existing = await warService.findEventByStart(interaction.guildId, startAt, windowMs, filter);
   if (existing) {
     logEvent('admin', 'create', { ...ixCtx(interaction), kind, result: 'existing', eid: String(existing._id), status: existing.status });
     return interaction.editReply(existingWeekReply(existing, config));
@@ -100,10 +110,11 @@ async function onCreateSubmit(interaction, config, kind = 'war') {
       deadlineAt,
       remindAt,
       auto: false,
+      ...(branch ? { side: 'branch' } : {}),
     });
   } catch (err) {
     if (!db.isUniqueViolation(err)) throw err;
-    const raced = await warService.findEventByStart(interaction.guildId, startAt, windowMs); // created by a parallel click / the scheduler
+    const raced = await warService.findEventByStart(interaction.guildId, startAt, windowMs, filter); // created by a parallel click / the scheduler
     if (!raced) throw err;
     logEvent('admin', 'create', { ...ixCtx(interaction), kind, result: 'existing', eid: String(raced._id), status: raced.status, raced: true });
     return interaction.editReply(existingWeekReply(raced, config));
@@ -138,7 +149,7 @@ async function onMove(interaction, config, eventId) {
   if (!event || event.guildId !== interaction.guildId) return done('Bang chiến không tồn tại hoặc đã bị xoá.');
   const channelId = warService.announceChannelOf(config, event);
   if (!channelId) return done('⚠️ Chưa chọn kênh thông báo. Dùng lệnh /setup trước.');
-  if (event.status !== 'open' && event.status !== 'locked') return done(`Bang chiến **${event.title}** đang ở trạng thái "${warService.STATUS_LABELS[event.status]}", không chuyển bài được.`);
+  if (event.status !== 'open' && event.status !== 'locked') return done(`${warService.eventLabel(event)} **${event.title}** đang ở trạng thái "${warService.STATUS_LABELS[event.status]}", không chuyển bài được.`);
   if (!event.messageId || event.channelId === channelId) return done(`Bài **${event.title}** đã ở <#${channelId}>: ${warService.messageLink(event)}`);
   let result;
   try {
@@ -179,7 +190,7 @@ async function onLock(interaction, config, eventId = null) {
     message = `🟢 Đã mở lại đăng ký **${event.title}** (hạn mới: ${discordTs(deadline, 'f')}).`;
     lockResult = { result: 'reopened', deadline: new Date(deadline).toISOString() };
   } else {
-    return interaction.editReply(`Bang chiến **${event.title}** đang ở trạng thái "${warService.STATUS_LABELS[event.status]}", không thể chốt/mở lại.`);
+    return interaction.editReply(`${warService.eventLabel(event)} **${event.title}** đang ở trạng thái "${warService.STATUS_LABELS[event.status]}", không thể chốt/mở lại.`);
   }
   if (!updated) return interaction.editReply('Trạng thái vừa thay đổi, hãy thử lại.');
   scheduleRefresh(interaction.client, event._id, 0);
@@ -231,12 +242,15 @@ async function inGameIds(guildId, infos) {
   }
 }
 
+// Branch war lists refresh themselves (the dashboard has one per branch war); the main war / scrim lists keep the old ids.
+const scopeOf = (event) => (event && warService.kindOf(event) === 'war' && warService.sideOf(event) === 'branch' ? String(event._id) : null);
+
 async function unregisteredOf(interaction, config, event) {
   const [{ infos, complete }, regs] = await Promise.all([memberInfos(interaction.guild), listRegistrations(event._id)]);
-  const roleIds = warService.eligibleRoleIdsOf(config, event);
-  const grouped = groupUnregistered(infos, regs.map((r) => r.discordId), config, roleIds);
+  const roleIds = warService.displayRoleIdsOf(config, event);
+  const grouped = groupUnregistered(infos, regs.map((r) => r.discordId), config, event);
   const game = await inGameIds(interaction.guildId, infos);
-  return { ...grouped, roleIds, complete, trackedCount: tracked(infos, config, roleIds).length, inGame: game && game.ids, gameNames: game && game.names };
+  return { ...grouped, roleIds, complete, trackedCount: tracked(infos, config, event).length, inGame: game && game.ids, gameNames: game && game.names };
 }
 
 const viewOpts = (interaction, config, grouped, extra = {}) => ({
@@ -250,11 +264,13 @@ const viewOpts = (interaction, config, grouped, extra = {}) => ({
   ...extra,
 });
 
-// adm:unreg | adm:unreg:r (refresh/cancel, edits the list in place)
-async function onUnreg(interaction, config, inPlace = false) {
-  const event = await warService.getCurrentEvent(interaction.guildId);
+// adm:unreg | adm:unreg:r | adm:unreg:<eid> | adm:unreg:r:<eid> (refresh/cancel with a scoped branch list edits it in place)
+async function onUnreg(interaction, config, inPlace = false, eventId = null) {
+  const picked = eventId ? await warService.getEvent(eventId) : await warService.getCurrentEvent(interaction.guildId);
+  const event = picked && picked.guildId === interaction.guildId ? picked : null;
   if (!event) return answer(interaction, buildUnregNotice(NO_EVENT, { back: false }), inPlace);
-  if (!config.memberRoleId && !warService.eligibleRoleIdsOf(config, event).length) return answer(interaction, buildUnregNotice(NO_ROLE, { back: false }), inPlace);
+  const scopeId = scopeOf(event);
+  if (!warService.tracksEvent(config, event)) return answer(interaction, buildUnregNotice(NO_ROLE, { back: false, scopeId }), inPlace);
   const grouped = await unregisteredOf(interaction, config, event);
   const split = grouped.inGame ? splitByGame(grouped, grouped.inGame) : null; // only for the log line
   logEvent('unreg', 'view', {
@@ -267,7 +283,7 @@ async function onUnreg(interaction, config, inPlace = false) {
     incomplete: !grouped.complete,
     refresh: inPlace,
   });
-  return answer(interaction, buildUnregView(event, grouped, viewOpts(interaction, config, grouped)), inPlace);
+  return answer(interaction, buildUnregView(event, grouped, viewOpts(interaction, config, grouped, { scopeId })), inPlace);
 }
 
 // adm:unregping:<eid>[:g] (confirm step) | adm:unregok:<eid>[:g] (send ONE reminder, split by length, users only).
@@ -275,17 +291,18 @@ async function onUnreg(interaction, config, inPlace = false) {
 async function onUnregPing(interaction, config, eventId, send, only = false) {
   const event = await warService.getEvent(eventId);
   if (!event || event.guildId !== interaction.guildId) return answer(interaction, buildUnregNotice('Bang chiến không tồn tại hoặc đã bị xoá.', { back: false }));
-  if (!config.memberRoleId && !warService.eligibleRoleIdsOf(config, event).length) return answer(interaction, buildUnregNotice(NO_ROLE, { back: false }));
-  if (!warService.canRegister(event, new Date())) return answer(interaction, buildUnregNotice('Đăng ký đã đóng, không cần nhắc.', { back: false }));
+  const scopeId = scopeOf(event);
+  if (!warService.tracksEvent(config, event)) return answer(interaction, buildUnregNotice(NO_ROLE, { back: false, scopeId }));
+  if (!warService.canRegister(event, new Date())) return answer(interaction, buildUnregNotice('Đăng ký đã đóng, không cần nhắc.', { back: false, scopeId }));
   const grouped = await unregisteredOf(interaction, config, event);
   const target = only ? { ...(grouped.inGame ? splitByGame(grouped, grouped.inGame).inGame : { total: 0, groups: [] }), complete: grouped.complete } : grouped;
   if (!target.total) {
-    if (only && grouped.trackedCount !== 0) return answer(interaction, buildUnregNotice('Chưa có ai xác định được là đang ở bang để nhắc.'));
-    return answer(interaction, buildUnregView(event, grouped, viewOpts(interaction, config, grouped)));
+    if (only && grouped.trackedCount !== 0) return answer(interaction, buildUnregNotice('Chưa có ai xác định được là đang ở bang để nhắc.', { scopeId }));
+    return answer(interaction, buildUnregView(event, grouped, viewOpts(interaction, config, grouped, { scopeId })));
   }
   if (!send) {
     logEvent('unreg', 'confirm', { ...ixCtx(interaction), eid: String(event._id), target: only ? 'in' : 'all', total: target.total });
-    return answer(interaction, buildUnregView(event, grouped, viewOpts(interaction, config, grouped, { confirm: only ? 'in' : 'all' })));
+    return answer(interaction, buildUnregView(event, grouped, viewOpts(interaction, config, grouped, { confirm: only ? 'in' : 'all', scopeId })));
   }
   return sendReminder(interaction, config, event, target, only);
 }
@@ -295,9 +312,10 @@ async function onUnregPing(interaction, config, eventId, send, only = false) {
 async function sendReminder(interaction, config, event, grouped, only = false) {
   const key = String(event._id);
   const target = only ? 'in' : 'all';
+  const scopeId = scopeOf(event);
   if (reminding.has(key)) {
     logEvent('unreg', 'cooldown', { ...ixCtx(interaction), eid: key, reason: 'busy' });
-    return answer(interaction, buildUnregNotice('⏳ Đang gửi nhắc cho bang chiến này, đợi chút.'));
+    return answer(interaction, buildUnregNotice('⏳ Đang gửi nhắc cho bang chiến này, đợi chút.', { scopeId }));
   }
   reminding.add(key);
   try {
@@ -306,7 +324,7 @@ async function sendReminder(interaction, config, event, grouped, only = false) {
     if (!claim.claimed) {
       logEvent('unreg', 'cooldown', { ...ixCtx(interaction), eid: key, reason: 'recent', at: claim.at ? new Date(claim.at).toISOString() : undefined });
       const at = claim.at ? ` lúc ${discordTs(new Date(claim.at), 'R')}` : '';
-      return answer(interaction, buildUnregNotice(`⏳ Vừa nhắc${at}, đợi ${REMIND_COOLDOWN_MIN} phút.`));
+      return answer(interaction, buildUnregNotice(`⏳ Vừa nhắc${at}, đợi ${REMIND_COOLDOWN_MIN} phút.`, { scopeId }));
     }
     const channelId = warService.announceChannelOf(config, event) || event.channelId;
     const link = warService.messageLink(event);
@@ -325,11 +343,11 @@ Chưa đăng ký:`;
       logEvent('unreg', 'failed', { ...ixCtx(interaction), eid: key, target, total: grouped.total, sent, messages: messages.length, channel: channelId, err });
       if (sent === 0) await warService.releaseManualRemind(event._id, now).catch(() => {}); // nothing went out: do not burn the cooldown
       const detail = sent ? `Chỉ ${sent}/${messages.length} tin đã gửi, các tin còn lại bị lỗi.` : 'Chưa có tin nào được gửi.';
-      return answer(interaction, buildUnregNotice(`❌ Không gửi được vào <#${channelId}>. Kiểm tra quyền của bot. ${detail}`));
+      return answer(interaction, buildUnregNotice(`❌ Không gửi được vào <#${channelId}>. Kiểm tra quyền của bot. ${detail}`, { scopeId }));
     }
     logEvent('unreg', 'sent', { ...ixCtx(interaction), eid: key, target, total: grouped.total, sent, messages: messages.length, incomplete: !grouped.complete });
     const warning = grouped.complete ? '' : `\n${MEMBERS_WARNING}`;
-    return answer(interaction, buildUnregNotice(`✅ Đã nhắc ${grouped.total} người ở <#${channelId}> (${sent}/${messages.length} tin).${warning}`));
+    return answer(interaction, buildUnregNotice(`✅ Đã nhắc ${grouped.total} người ở <#${channelId}> (${sent}/${messages.length} tin).${warning}`, { scopeId }));
   } finally {
     reminding.delete(key);
   }
@@ -412,7 +430,7 @@ async function onOffDone(interaction, rosterId) {
 
 async function handle(interaction, parts) {
   const action = parts[1];
-  const opensModal = action === 'create' || action === 'scrimModal' || action === 'settings' || action === 'offcfg' || action === 'gameup' || action === 'gameadd' || action === 'gameuid' || action === 'rimp';
+  const opensModal = action === 'create' || action === 'scrimModal' || action === 'branchModal' || action === 'settings' || action === 'offcfg' || action === 'gameup' || action === 'gameadd' || action === 'gameuid' || action === 'rimp';
   // Buttons inside the ephemeral unreg list edit it in place; everything else opens a new ephemeral reply.
   const inPlace = action === 'grenpair' || action === 'grenold' || action === 'grennew' || action === 'grenok' || (action === 'gren' && parts[2] === 'r') || action === 'gmapsug' || action === 'gmapg' || action === 'gmapu' || action === 'gmapdel' || action === 'gmapp' || action === 'gmapm' || action === 'gmaps' || (action === 'gmap' && (parts[2] === 'r' || parts[2] === 'g')) || action === 'unregping' || action === 'unregok' || action === 'move' || action === 'depok' || action === 'offok' || (action === 'unreg' && parts[2] === 'r') || action === 'rimpok' || action === 'rimpno';
   if (inPlace) await interaction.deferUpdate();
@@ -439,6 +457,8 @@ async function handle(interaction, parts) {
       return showCreateModal(interaction, config);
     case 'scrimModal':
       return showCreateModal(interaction, config, 'scrim');
+    case 'branchModal':
+      return showCreateModal(interaction, config, 'branch');
     case 'settings':
       return interaction.showModal(buildSettingsModal(config, stylesOf(interaction.guild, config)));
     case 'createModal':
@@ -451,6 +471,8 @@ async function handle(interaction, parts) {
       return regExport.onExport(interaction, config, { eventId: db.isId(String(parts[2])) ? parts[2] : null });
     case 'scrim':
       return onCreateSubmit(interaction, config, 'scrim');
+    case 'branch':
+      return onCreateSubmit(interaction, config, 'branch');
     case 'report':
       return report.onReport(interaction, config);
     case 'rimp':
@@ -461,8 +483,11 @@ async function handle(interaction, parts) {
       return reportImport.onApply(interaction, config, parts[2]);
     case 'rimpno':
       return reportImport.onCancel(interaction, parts[2]);
-    case 'unreg':
-      return onUnreg(interaction, config, parts[2] === 'r');
+    case 'unreg': {
+      const refresh = parts[2] === 'r';
+      const rawId = refresh ? parts[3] : parts[2];
+      return onUnreg(interaction, config, refresh, rawId && db.isId(String(rawId)) ? rawId : null);
+    }
     case 'unregping':
     case 'unregok':
       return onUnregPing(interaction, config, parts[2], action === 'unregok', parts[3] === 'g');

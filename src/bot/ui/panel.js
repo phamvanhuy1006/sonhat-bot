@@ -31,9 +31,11 @@ const button = (id, label, style = ButtonStyle.Secondary, disabled = false) =>
 // no-id spellings still answer (an old dashboard, drawn before this change), picking the current event as they used to.
 function eventBlock({ event = null, stats = null }, kind) {
   const scrim = kind === 'scrim';
+  const branch = kind === 'war-branch';
+  const icon = scrim ? '🟣' : branch ? '🌿' : '⚔️';
   const lines = [];
   if (event && stats) {
-    lines.push(`${scrim ? '🟣' : '⚔️'} **${truncate(event.title, 150)}** · ${STATUS_LABELS[event.status] || event.status}`);
+    lines.push(`${icon} **${truncate(event.title, 150)}** · ${STATUS_LABELS[event.status] || event.status}`);
     if (event.status === 'open') {
       const deadline = new Date(event.deadlineAt);
       lines.push(`⏰ Chốt ${discordTs(deadline, 't')} ${discordTs(deadline, 'd')} (${discordTs(deadline, 'R')})`);
@@ -43,7 +45,7 @@ function eventBlock({ event = null, stats = null }, kind) {
     );
     lines.push(...stats.missing.map(missingLine));
   } else {
-    lines.push(scrim ? '🟣 Chưa có scrim tuần này' : '⚔️ Chưa có bang chiến tuần này');
+    lines.push(scrim ? '🟣 Chưa có scrim tuần này' : branch ? '🌿 Chưa có bang nhánh tuần này' : '⚔️ Chưa có bang chiến tuần này');
   }
   const has = Boolean(event);
   const locked = has && event.status === 'locked';
@@ -54,13 +56,16 @@ function eventBlock({ event = null, stats = null }, kind) {
   // says so plainly (`adm:lock:none-<kind>`, `tm:pub:none`). Handlers only read the third field as an event id, and refuse
   // anything that is not one, so those fall back to the current event like the old ids did.
   const suffix = eid || `:none-${kind}`;
-  return { lines, locked, canLock, canPublish, has, eid, suffix, scrim };
+  return { lines, locked, canLock, canPublish, has, eid, suffix, scrim, branch, kind };
 }
 
 function buildPanel({ cards, event = null, stats = null, game = null, roleEmpty = false, headcount = null, rosterTarget, config = null } = {}) {
   // `cards` is the current shape; a lone { event, stats } is the single-event shape (and the no-event case), kept so callers
   // and older tests keep working. Without either, both blocks are drawn empty.
-  const list = cards || (event || stats ? [{ kind: 'war', event, stats }] : [{ kind: 'scrim', event: null, stats: null }, { kind: 'war', event: null, stats: null }]);
+  const list = cards ? [...cards] : event || stats ? [{ kind: 'war', event, stats }] : [{ kind: 'scrim', event: null, stats: null }, { kind: 'war', event: null, stats: null }];
+  if (!cards && config && config.gateBranchRoleId && config.branchWarChannelId && !list.some((c) => c.kind === 'war-branch')) {
+    list.push({ kind: 'war-branch', event: null, stats: null });
+  }
   const blocks = list.map((c) => ({ ...eventBlock(c, c.kind), kind: c.kind }));
   const rows = blocks.map((b) => {
     if (b.scrim) {
@@ -68,6 +73,15 @@ function buildPanel({ cards, event = null, stats = null, game = null, roleEmpty 
         button('adm:scrimModal', b.has ? '🟣 Tạo scrim tuần sau' : '🟣 Tạo scrim', ButtonStyle.Primary),
         b.locked ? button(`adm:lock${b.suffix}`, '🟢 Mở lại', ButtonStyle.Success) : button(`adm:lock${b.suffix}`, '🔒 Chốt', ButtonStyle.Secondary, !b.canLock),
         button(`adm:regexp${b.suffix}`, '📋 Dữ liệu scrim', ButtonStyle.Secondary, !b.has)
+      );
+    }
+    if (b.branch) {
+      return new ActionRowBuilder().addComponents(
+        button('adm:branchModal', b.has ? '🌿 Tạo bang nhánh tuần sau' : '🌿 Tạo bang nhánh', ButtonStyle.Primary),
+        b.locked ? button(`adm:lock${b.suffix}`, '🟢 Mở lại', ButtonStyle.Success) : button(`adm:lock${b.suffix}`, '🔒 Chốt', ButtonStyle.Secondary, !b.canLock),
+        button(`tm:pub${b.eid || ':none-war-branch'}`, '📢 Công bố', ButtonStyle.Primary, !b.canPublish),
+        button(`adm:regexp${b.suffix}`, '📋 Dữ liệu đăng ký', ButtonStyle.Secondary, !b.has),
+        button(b.has ? `adm:unreg:${b.eid.slice(1)}` : 'adm:unreg:none-war-branch', '👥 Chưa đăng ký', ButtonStyle.Secondary, !b.has)
       );
     }
     return new ActionRowBuilder().addComponents(
@@ -269,24 +283,34 @@ function buildGateSetupView(config, note, ctx = {}) {
   };
 }
 
-// The second 🚪 page (ctx.view === 'gate2'): the branch role and ✏️ Lời chào — the gate page's five rows are full.
-function buildGatePage2View(config, note) {
+// The second 🚪 page (ctx.view === 'gate2'): the branch role, the branch war channel and ✏️ Lời chào — the gate page's five rows are full.
+function buildGatePage2View(config, note, ctx = {}) {
   const branch = new RoleSelectMenuBuilder().setCustomId('setup:gatebranchrole').setPlaceholder('Role bang nhánh (người xin chọn Bang nhánh nhận thêm role này). Để trống = form chỉ có bang chiến').setMinValues(0).setMaxValues(1);
   if (config.gateBranchRoleId) branch.setDefaultRoles(config.gateBranchRoleId);
+  const branchChan = new ChannelSelectMenuBuilder()
+    .setCustomId('setup:branchwarChan')
+    .setPlaceholder('Kênh báo danh war bang nhánh (để trống = kênh thông báo)')
+    .setChannelTypes(ChannelType.GuildText)
+    .setMinValues(0)
+    .setMaxValues(1);
+  if (config.branchWarChannelId) branchChan.setDefaultChannels(config.branchWarChannelId);
   const lines = [
     '**🚪 Cổng vào · Bang nhánh**',
     'Người xin chọn **Bang chiến** hoặc **Bang nhánh**; quản lý vẫn đổi được khi duyệt.',
     config.gateBranchRoleId
       ? `🌿 Bang nhánh: **BẬT** — người vào bang nhánh nhận role thành viên + <@&${config.gateBranchRoleId}>.`
       : '🌿 Bang nhánh: **TẮT** — chọn role bên dưới để form xin vào có thêm lựa chọn Bang nhánh.',
+    config.branchWarChannelId ? channelLine('Kênh báo danh bang nhánh', config.branchWarChannelId, ctx.guild) : '🌿 Kênh báo danh bang nhánh: _dùng kênh thông báo_ (bấm menu để tách kênh riêng)',
+    config.gateBranchRoleId && !config.branchWarChannelId ? '⚠️ Chưa tách kênh báo danh bang nhánh: war bang nhánh sẽ đăng chung kênh thông báo.' : null,
     `✏️ Lời chào: thành viên ${config.gateWelcomeMember ? 'tuỳ chỉnh' : 'mặc định'}${config.gateGuildName ? `, tên bang "${truncate(config.gateGuildName, 40)}"` : ''}`,
-  ];
+  ].filter(Boolean);
   if (note) lines.push('', note);
   return {
     content: truncate(lines.join('\n'), 2000),
     allowedMentions: { parse: [] },
     components: [
       new ActionRowBuilder().addComponents(branch),
+      new ActionRowBuilder().addComponents(branchChan),
       new ActionRowBuilder().addComponents(button('setup:gatewelcome', '✏️ Lời chào'), button('setup:gateview', '↩ Cổng vào'), button('setup:main', '↩ Quay lại')),
     ],
   };
@@ -390,7 +414,7 @@ function buildSetupView(config, note, ctx = {}) {
   if (ctx.view === 'feat') return buildFeaturesSetupView(config, note);
   if (ctx.view === 'adv') return buildAdvancedSetupView(config, note, ctx);
   if (ctx.view === 'gate') return buildGateSetupView(config, note, ctx);
-  if (ctx.view === 'gate2') return buildGatePage2View(config, note);
+  if (ctx.view === 'gate2') return buildGatePage2View(config, note, ctx);
   if (ctx.view === 'gn') return buildGnSetupView(config, note, ctx);
   if (ctx.view === 'mb') return buildMailSetupView(config, note, ctx);
   if (ctx.view === 'ev') return buildEventSetupView(config, note, ctx);

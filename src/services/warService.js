@@ -41,24 +41,107 @@ function buildScrimTitle(warStart, scrim) {
   return `Scrim ${formatDayTime(scrim.warDay, scrim.warTime)} (${formatLocalDateTime(warStart).split(' ')[0]})`;
 }
 
-// 'scrim' | 'war'. One place decides how the two are told apart: today by the title prefix, so no column is needed; switching
-// to a stored kind later only changes this function.
-const isScrim = (event) => /^Scrim /.test(String((event && event.title) || ''));
-const kindOf = (event) => (isScrim(event) ? 'scrim' : 'war');
+// 'scrim' | 'war' from the stored kind (older rows fall back to the title prefix).
+const kindOf = (event) => {
+  if (event && (event.kind === 'scrim' || event.kind === 'war')) return event.kind;
+  return /^Scrim /.test(String((event && event.title) || '')) ? 'scrim' : 'war';
+};
+const isScrim = (event) => kindOf(event) === 'scrim';
 
-// The channel a war / scrim message belongs in. A scrim has its own channel when the guild set one; everything else (and a
-// scrim without its own channel) uses the announce channel. `kindOrEvent` = 'war' | 'scrim' | an event.
+// 'main' | 'branch' for a war event (scrims are shared, always main).
+const sideOf = (event) => {
+  if (!event) return 'main';
+  if (event.side === 'branch' || event.side === 'main') return event.side;
+  return /^Bang nhánh /.test(String(event.title || '')) ? 'branch' : 'main';
+};
+const isBranchMode = (config) => Boolean(config && config.gateBranchRoleId);
+const branchWarEnabled = (config) => Boolean(config && config.gateBranchRoleId && config.branchWarChannelId);
+const cardKindOf = (event) => {
+  if (kindOf(event) === 'scrim') return 'scrim';
+  return sideOf(event) === 'branch' ? 'war-branch' : 'war';
+};
+const eventLabel = (event) => {
+  if (kindOf(event) === 'scrim') return 'Scrim';
+  return sideOf(event) === 'branch' ? 'Bang nhánh' : 'Bang chiến';
+};
+
+// The channel a war / scrim message belongs in. A scrim has its own channel when the guild set one; a branch war has its
+// own channel when set; everything else falls back to the announce channel.
+// `kindOrEvent` = 'war' | 'scrim' | 'war-branch' | an event.
 function announceChannelOf(config, kindOrEvent) {
-  const kind = typeof kindOrEvent === 'string' ? kindOrEvent : kindOf(kindOrEvent);
-  if (kind === 'scrim' && config && config.scrimChannelId) return config.scrimChannelId;
+  if (typeof kindOrEvent === 'string') {
+    if (kindOrEvent === 'scrim' && config && config.scrimChannelId) return config.scrimChannelId;
+    if ((kindOrEvent === 'war-branch' || kindOrEvent === 'branch') && config && config.branchWarChannelId) return config.branchWarChannelId;
+    return (config && config.announceChannelId) || null;
+  }
+  if (kindOf(kindOrEvent) === 'scrim' && config && config.scrimChannelId) return config.scrimChannelId;
+  if (kindOf(kindOrEvent) === 'war' && sideOf(kindOrEvent) === 'branch' && config && config.branchWarChannelId) return config.branchWarChannelId;
   return (config && config.announceChannelId) || null;
 }
 
 // Roles allowed to register for a kind ('war' | 'scrim' | an event). Empty = no restriction: everybody.
+// For a branch war, the branch role is the required positive role.
 function eligibleRoleIdsOf(config, kindOrEvent) {
   const kind = typeof kindOrEvent === 'string' ? kindOrEvent : kindOf(kindOrEvent);
-  const ids = kind === 'scrim' ? config && config.scrimRoleIds : config && config.warRoleIds;
-  return Array.isArray(ids) ? ids.filter(Boolean) : [];
+  if (kind === 'scrim') {
+    const base = Array.isArray(config && config.scrimRoleIds) ? config.scrimRoleIds.filter(Boolean) : [];
+    // Scrims are shared by both guilds: the branch role is eligible too when the branch split is on (not when scrims are open to all).
+    if (base.length && isBranchMode(config) && !base.includes(config.gateBranchRoleId)) return [...base, config.gateBranchRoleId];
+    return base;
+  }
+  if (typeof kindOrEvent !== 'string' && sideOf(kindOrEvent) === 'branch') {
+    if (config && config.gateBranchRoleId) return [config.gateBranchRoleId];
+    return Array.isArray(config && config.warRoleIds) ? config.warRoleIds.filter(Boolean) : [];
+  }
+  return Array.isArray(config && config.warRoleIds) ? config.warRoleIds.filter(Boolean) : [];
+}
+
+// Roles shown to members as "who may register" (refusal text / war message): branch role for branch wars, the configured
+// war roles for main wars, else the member role when the branch split is on.
+function displayRoleIdsOf(config, event) {
+  if (kindOf(event) === 'scrim') return eligibleRoleIdsOf(config, 'scrim');
+  if (sideOf(event) === 'branch') {
+    if (config && config.gateBranchRoleId) return [config.gateBranchRoleId];
+    return Array.isArray(config && config.warRoleIds) ? config.warRoleIds.filter(Boolean) : [];
+  }
+  const warRoles = Array.isArray(config && config.warRoleIds) ? config.warRoleIds.filter(Boolean) : [];
+  if (warRoles.length) return warRoles;
+  return isBranchMode(config) && config.memberRoleId ? [config.memberRoleId] : [];
+}
+
+const hasRole = (roles, id) => (roles instanceof Set ? roles.has(id) : Array.isArray(roles) ? roles.includes(id) : false);
+
+// Can a member holding `roles` register for `event`? One predicate for clicks, counts, reminders, pings and role pruning.
+// - scrim: shared by both guilds, restricted by scrimRoleIds only (empty = everybody).
+// - branch war: only holders of the branch role (gateBranchRoleId).
+// - main war: restricted by warRoleIds; with the branch split on, holders of the branch role are excluded and the member
+//   role (when set) is required.
+function memberEligible(config, roles, event) {
+  const kind = kindOf(event);
+  if (kind === 'scrim') {
+    const allowed = eligibleRoleIdsOf(config, 'scrim');
+    return !allowed.length || allowed.some((id) => hasRole(roles, id));
+  }
+  if (sideOf(event) === 'branch') {
+    const branchRoleId = config && config.gateBranchRoleId;
+    return Boolean(branchRoleId && hasRole(roles, branchRoleId));
+  }
+  const allowed = Array.isArray(config && config.warRoleIds) ? config.warRoleIds.filter(Boolean) : [];
+  if (allowed.length && !allowed.some((id) => hasRole(roles, id))) return false;
+  if (isBranchMode(config)) {
+    if (hasRole(roles, config.gateBranchRoleId)) return false;
+    if (config.memberRoleId && !hasRole(roles, config.memberRoleId)) return false;
+  }
+  return true;
+}
+
+// Whether the guild tracks a list / count for this event: the member role is set or the event has a role restriction
+// (branch split itself counts as a restriction for a main war).
+function tracksEvent(config, event) {
+  if (!config) return false;
+  if (config.memberRoleId) return true;
+  if (eligibleRoleIdsOf(config, event).length) return true;
+  return kindOf(event) === 'war' && sideOf(event) === 'main' && isBranchMode(config);
 }
 
 // Reminder time for an event, or null when off or already past (avoid pinging right after posting).
@@ -76,8 +159,9 @@ function shouldAutoCreate(cycle, now, events) {
   return !events.some((e) => e.status !== 'done' && Math.abs(new Date(e.startAt).getTime() - start) <= DUPLICATE_WINDOW);
 }
 
-function buildTitle(warStart, schedule) {
-  return `Bang chiến ${formatDayTime(schedule.warDay, schedule.warTime)} (${formatLocalDateTime(warStart).split(' ')[0]})`;
+function buildTitle(warStart, schedule, side = 'main') {
+  const prefix = side === 'branch' ? 'Bang nhánh' : 'Bang chiến';
+  return `${prefix} ${formatDayTime(schedule.warDay, schedule.warTime)} (${formatLocalDateTime(warStart).split(' ')[0]})`;
 }
 
 // End of a war that starts at `warStart` (older saved schedules have no duration: use the default).
@@ -147,7 +231,7 @@ function messageLink(event) {
 /// ---------- db ----------
 
 // A war as the bot reads it: the old document shape (_id + camelCase fields).
-const EVENT_SQL = `select w.id as "_id", w.guild_id as "guildId", w.title, w.start_at as "startAt", w.deadline_at as "deadlineAt",
+const EVENT_SQL = `select w.id as "_id", w.guild_id as "guildId", w.kind, w.side, w.title, w.start_at as "startAt", w.deadline_at as "deadlineAt",
   w.remind_at as "remindAt", w.reminded, w.status, w.channel_id as "channelId", w.message_id as "messageId",
   w.post_attempt_at as "postAttemptAt", w.manual_remind_at as "manualRemindAt", w.auto, w.lineup_url as "lineupUrl",
   w.lineup_note as "lineupNote", w.published_at as "publishedAt", w.open_pinged_at as "openPingedAt", w.created_at as "createdAt", w.updated_at as "updatedAt"
@@ -165,27 +249,33 @@ function findOneWhere(where, params = []) {
   return db.one(`${EVENT_SQL} where ${where} limit 1`, params);
 }
 
-// Wars of the guild that start at or after `since`, oldest first (the sheet's war history of the month).
+// Wars of the guild that start at or after `since`, oldest first (the sheet's war history of the month). Branch wars are
+// left out: they mirror the main war and must not duplicate its rows in reports.
 function listSince(guildId, since) {
-  return db.q(`${EVENT_SQL} where w.guild_id = $1 and w.start_at >= $2 order by w.start_at`, [guildId, since]);
+  return db.q(`${EVENT_SQL} where w.guild_id = $1 and w.side = 'main' and w.start_at >= $2 order by w.start_at`, [guildId, since]);
 }
 
 function getCurrentEvent(guildId) {
-  // Nearest war first: the earliest start among events that are not finished.
-  return db.one(`${EVENT_SQL} where w.guild_id = $1 and w.status in ('open', 'locked', 'published') order by w.start_at limit 1`, [guildId]);
+  // Nearest main war first, else the nearest unfinished event.
+  return db.one(
+    `${EVENT_SQL} where w.guild_id = $1 and w.status in ('open', 'locked', 'published') order by (w.kind = 'war' and w.side = 'main') desc, w.start_at limit 1`,
+    [guildId]
+  );
 }
 
-// The most recent event of the guild by war start, whatever its status (null when there is none).
+// The most recent main event of the guild by war start, whatever its status (null when there is none).
 function getLatestEvent(guildId) {
-  return db.one(`${EVENT_SQL} where w.guild_id = $1 order by w.start_at desc limit 1`, [guildId]);
+  return db.one(`${EVENT_SQL} where w.guild_id = $1 and w.side = 'main' order by w.start_at desc limit 1`, [guildId]);
 }
 
 // The event of that guild for the war week of `startAt` (any status), or null: an event within `windowMs` of it, so a
 // changed warDay / warTime cannot open a second war the same week (the exact unique index stays as the backstop).
-// Preference: the exact start, then an unfinished event, then the nearest.
-async function findEventByStart(guildId, startAt, windowMs = DUPLICATE_WINDOW) {
+// Preference: the exact start, then an unfinished event, then the nearest. `filter` picks the kind/side (default main war).
+async function findEventByStart(guildId, startAt, windowMs = DUPLICATE_WINDOW, filter = {}) {
+  const kind = filter && filter.kind ? filter.kind : 'war';
+  const side = filter && filter.side ? filter.side : 'main';
   const t = new Date(startAt).getTime();
-  const rows = await db.q(`${EVENT_SQL} where w.guild_id = $1 and w.start_at between $2 and $3`, [guildId, new Date(t - windowMs), new Date(t + windowMs)]);
+  const rows = await db.q(`${EVENT_SQL} where w.guild_id = $1 and w.kind = $4 and w.side = $5 and w.start_at between $2 and $3`, [guildId, new Date(t - windowMs), new Date(t + windowMs), kind, side]);
   const rank = (e) => [new Date(e.startAt).getTime() === t ? 0 : 1, e.status === 'done' ? 1 : 0, Math.abs(new Date(e.startAt).getTime() - t)];
   rows.sort((a, b) => {
     const x = rank(a);
@@ -204,12 +294,14 @@ function listActiveEvents(guildId) {
   return db.q(`${EVENT_SQL} where w.guild_id = $1 and w.status <> 'done'`, [guildId]);
 }
 
-// A duplicate (guild, start) raises the unique violation (db.isUniqueViolation).
+// A duplicate (guild, kind, side, start) raises the unique violation (db.isUniqueViolation).
 async function createEvent(data) {
   const id = db.newId();
+  const kind = data.kind === 'scrim' || data.kind === 'war' ? data.kind : kindOf({ title: data.title });
+  const side = data.side === 'branch' || data.side === 'main' ? data.side : sideOf({ title: data.title });
   await db.q(
-    `insert into war_events (id, guild_id, title, start_at, deadline_at, remind_at, auto, status) values ($1, $2, $3, $4, $5, $6, $7, coalesce($8, 'open'))`,
-    [id, data.guildId, data.title, data.startAt, data.deadlineAt, data.remindAt ?? null, !!data.auto, data.status ?? null]
+    `insert into war_events (id, guild_id, kind, side, title, start_at, deadline_at, remind_at, auto, status) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, coalesce($10, 'open'))`,
+    [id, data.guildId, kind, side, data.title, data.startAt, data.deadlineAt, data.remindAt ?? null, !!data.auto, data.status ?? null]
   );
   return getEvent(id);
 }
@@ -282,9 +374,9 @@ async function claimOpenPing(eventId) {
   return rows.length === 1;
 }
 
-// The last `limit` finished wars of a guild, oldest first (the attendance matrix of the sheet).
+// The last `limit` finished main wars of a guild, oldest first (the attendance matrix of the sheet).
 async function listLastDone(guildId, limit) {
-  const rows = await db.q(`${EVENT_SQL} where w.guild_id = $1 and w.status = 'done' order by w.start_at desc limit $2`, [guildId, limit]);
+  const rows = await db.q(`${EVENT_SQL} where w.guild_id = $1 and w.side = 'main' and w.status = 'done' order by w.start_at desc limit $2`, [guildId, limit]);
   return rows.reverse();
 }
 
@@ -343,8 +435,16 @@ module.exports = {
   buildScrimTitle,
   isScrim,
   kindOf,
+  sideOf,
+  isBranchMode,
+  branchWarEnabled,
+  cardKindOf,
+  eventLabel,
   announceChannelOf,
   eligibleRoleIdsOf,
+  displayRoleIdsOf,
+  memberEligible,
+  tracksEvent,
   SCRIM_DUPLICATE_WINDOW,
   DUPLICATE_WINDOW,
   remindAtFor,

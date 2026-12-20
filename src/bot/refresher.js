@@ -55,8 +55,7 @@ const panelFlights = new Map(); // guildId -> in-flight dashboard refresh
 // The war message of an event as a V2 payload (live counts, "chưa đăng ký" when the member cache is complete).
 function warPayload(event, regs, config, guild) {
   const styles = resolveClassStyles(guild, config.classes, config.classEmojis);
-  const roleIds = warService.eligibleRoleIdsOf(config, event);
-  return buildWarMessage(event, regs, config, styles, { unregistered: unregisteredCount(guild, config, regs, undefined, roleIds) });
+  return buildWarMessage(event, regs, config, styles, { unregistered: unregisteredCount(guild, config, regs, undefined, event) });
 }
 
 // Re-draws the war message of one event (an old embed message is converted into a V2 message in place), serialized per
@@ -201,13 +200,16 @@ async function buildPanelFor(guild, config) {
   const cards = await Promise.all(
     events.map(async (event) => {
       const regs = await listRegistrations(event._id);
-      const roleIds = warService.eligibleRoleIdsOf(config, event);
-      return { kind: warService.kindOf(event), event, regs, stats: eventStats(event, regs, config, { unregistered: unregisteredCount(guild, config, regs, infos, roleIds) }) };
+      return { kind: warService.cardKindOf(event), event, regs, stats: eventStats(event, regs, config, { unregistered: unregisteredCount(guild, config, regs, infos, event) }) };
     })
   );
-  cards.sort((a, b) => (a.kind === b.kind ? new Date(a.event.startAt) - new Date(b.event.startAt) : a.kind === 'scrim' ? -1 : 1));
+  const rank = (k) => (k === 'scrim' ? 0 : k === 'war-branch' ? 2 : 1);
+  cards.sort((a, b) => (a.kind === b.kind ? new Date(a.event.startAt) - new Date(b.event.startAt) : rank(a.kind) - rank(b.kind)));
   if (!cards.some((c) => c.kind === 'scrim')) cards.unshift({ kind: 'scrim', event: null, stats: null });
   if (!cards.some((c) => c.kind === 'war')) cards.push({ kind: 'war', event: null, stats: null });
+  if (!cards.some((c) => c.kind === 'war-branch') && (warService.branchWarEnabled(config) || cards.some((c) => c.kind === 'war-branch'))) {
+    cards.push({ kind: 'war-branch', event: null, stats: null });
+  }
   const meta = await gameRosterService.latestMeta(config.guildId).catch(() => null); // count + date only, not the member list
   const headcount = await headcountService.loadHeadcount(config.guildId).catch(() => null); // official / apprentice ranks of the same roster
   return buildPanel({ cards, game: meta ? { count: meta.count, at: meta.importedAt } : null, roleEmpty: roleIsEmpty(guild, config, infos), headcount, rosterTarget: headcountService.targetOf(config), config });

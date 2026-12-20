@@ -100,6 +100,8 @@ create table character_links (
 create table war_events (
   id                char(24) primary key check (id ~ '^[0-9a-f]{24}$'),
   guild_id          text not null references guilds (id) on delete cascade,
+  kind              text not null default 'war' check (kind in ('war', 'scrim')),
+  side              text not null default 'main' check (side in ('main', 'branch')),
   title             text not null,
   start_at          timestamptz not null,
   deadline_at       timestamptz not null,
@@ -119,9 +121,9 @@ create table war_events (
   attendance_source text not null default '',   -- file it came from
   created_at        timestamptz not null default now(),
   updated_at        timestamptz not null default now(),
-  unique (guild_id, start_at),
   unique (guild_id, id)
 );
+create unique index war_events_guild_kind_side_start on war_events (guild_id, kind, side, start_at);
 create index war_events_guild_status on war_events (guild_id, status, start_at desc);
 create index war_events_due on war_events (status, deadline_at);
 

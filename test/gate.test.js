@@ -2175,7 +2175,7 @@ describe('🌿 bang nhánh (gateBranchRoleId)', () => {
     withBranch();
     const page = buildSetupView(config, null, { view: 'gate2' });
     const { rows } = assertMessage(page);
-    assert.deepEqual(rows.map((r) => r.components.map((c) => c.custom_id)), [['setup:gatebranchrole'], ['setup:gatewelcome', 'setup:gateview', 'setup:main']]);
+    assert.deepEqual(rows.map((r) => r.components.map((c) => c.custom_id)), [['setup:gatebranchrole'], ['setup:branchwarChan'], ['setup:gatewelcome', 'setup:gateview', 'setup:main']]);
     assert.deepEqual(rows[0].components[0].default_values, [{ id: 'r-branch', type: 'role' }]);
     assert.match(page.content, /🌿 Bang nhánh: \*\*BẬT\*\*/);
     const gatePage = buildSetupView(config, null, { view: 'gate' });
@@ -2208,7 +2208,7 @@ describe('/setup 🌿 role bang nhánh select', () => {
     const view = await pick(w, ['r-branch']);
     assert.deepEqual(writes.pop(), { gateBranchRoleId: 'r-branch' });
     assert.match(view.content, /🌿 Bang nhánh: \*\*BẬT\*\*/);
-    assert.deepEqual(jsonRows(view).map((r) => r.components.map((c) => c.custom_id)), [['setup:gatebranchrole'], ['setup:gatewelcome', 'setup:gateview', 'setup:main']]);
+    assert.deepEqual(jsonRows(view).map((r) => r.components.map((c) => c.custom_id)), [['setup:gatebranchrole'], ['setup:branchwarChan'], ['setup:gatewelcome', 'setup:gateview', 'setup:main']]);
     await pick(w, []);
     assert.deepEqual(writes.pop(), { gateBranchRoleId: null });
     assert.equal(config.gateBranchRoleId, null);

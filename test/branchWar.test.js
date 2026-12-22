@@ -123,7 +123,7 @@ describe('branch war pure helpers', () => {
     assert.ok(j2.includes('🌿 **Bang nhánh T7**'));
   });
 
-  it('branch scoped unreg view ids carry the event id; main/scrim keep old ids', () => {
+  it('a scoped unreg view carries the event id; the unscoped one keeps old ids', () => {
     const event = { _id: oid(7), title: 'Bang nhánh T7', status: 'open', deadlineAt: new Date('2027-01-10T13:00:00Z') };
     const grouped = { total: 0, groups: [], trackedCount: 0, complete: true };
     const branchView = JSON.stringify(buildUnregView(event, grouped, { styles: {}, scopeId: event._id }));

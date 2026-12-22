@@ -242,8 +242,8 @@ async function inGameIds(guildId, infos) {
   }
 }
 
-// Branch war lists refresh themselves (the dashboard has one per branch war); the main war / scrim lists keep the old ids.
-const scopeOf = (event) => (event && warService.kindOf(event) === 'war' && warService.sideOf(event) === 'branch' ? String(event._id) : null);
+// Scrim and branch war lists refresh themselves (the dashboard has one per scrim / branch war); the main war list keeps the old ids.
+const scopeOf = (event) => (event && (warService.kindOf(event) === 'scrim' || warService.sideOf(event) === 'branch') ? String(event._id) : null);
 
 async function unregisteredOf(interaction, config, event) {
   const [{ infos, complete }, regs] = await Promise.all([memberInfos(interaction.guild), listRegistrations(event._id)]);

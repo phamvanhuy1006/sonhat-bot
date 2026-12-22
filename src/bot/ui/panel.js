@@ -72,7 +72,8 @@ function buildPanel({ cards, event = null, stats = null, game = null, roleEmpty 
       return new ActionRowBuilder().addComponents(
         button('adm:scrimModal', b.has ? '🟣 Tạo scrim tuần sau' : '🟣 Tạo scrim', ButtonStyle.Primary),
         b.locked ? button(`adm:lock${b.suffix}`, '🟢 Mở lại', ButtonStyle.Success) : button(`adm:lock${b.suffix}`, '🔒 Chốt', ButtonStyle.Secondary, !b.canLock),
-        button(`adm:regexp${b.suffix}`, '📋 Dữ liệu scrim', ButtonStyle.Secondary, !b.has)
+        button(`adm:regexp${b.suffix}`, '📋 Dữ liệu scrim', ButtonStyle.Secondary, !b.has),
+        button(b.has ? `adm:unreg:${b.eid.slice(1)}` : 'adm:unreg:none-scrim', '👥 Chưa đăng ký', ButtonStyle.Secondary, !b.has)
       );
     }
     if (b.branch) {

@@ -293,17 +293,24 @@ describe('buildPanel (live V2 dashboard)', () => {
     assert.match(v2.text, /Chưa có scrim tuần này/);
     assert.match(v2.text, /Chưa có bang chiến tuần này/);
     assert.match(v2.text, /-# Chỉ quản lý dùng được các nút này\./);
-    assert.deepEqual(idsOf(v2), ['adm:scrimModal', 'adm:lock:none-scrim', 'adm:regexp:none-scrim', 'adm:create', 'adm:lock:none-war', 'tm:pub:none', 'adm:regexp:none-war', 'adm:unreg', 'adm:game', 'adm:report', 'adm:settings', 'adm:offcfg']);
+    assert.deepEqual(idsOf(v2), ['adm:scrimModal', 'adm:lock:none-scrim', 'adm:regexp:none-scrim', 'adm:unreg:none-scrim', 'adm:create', 'adm:lock:none-war', 'tm:pub:none', 'adm:regexp:none-war', 'adm:unreg', 'adm:game', 'adm:report', 'adm:settings', 'adm:offcfg']);
     for (const gone of ['adm:export', 'adm:roster', 'adm:sheetsync']) assert.ok(!idsOf(v2).includes(gone), `${gone} left the dashboard`);
-    assert.deepEqual(v2.json[0].components.filter((c) => c.type === 1).map((r) => r.components.map((b) => b.label)), [['🟣 Tạo scrim', '🔒 Chốt', '📋 Dữ liệu scrim'], ['⚔️ Tạo bang chiến', '🔒 Chốt', '📢 Công bố', '📋 Dữ liệu đăng ký'], ['👥 Chưa đăng ký', '🎮 Thành viên game', '📊 Báo cáo'], ['⚙️ Cài đặt', '🎚️ Ngưỡng']], 'one row per event, then the member rows');
+    assert.deepEqual(v2.json[0].components.filter((c) => c.type === 1).map((r) => r.components.map((b) => b.label)), [['🟣 Tạo scrim', '🔒 Chốt', '📋 Dữ liệu scrim', '👥 Chưa đăng ký'], ['⚔️ Tạo bang chiến', '🔒 Chốt', '📢 Công bố', '📋 Dữ liệu đăng ký'], ['👥 Chưa đăng ký', '🎮 Thành viên game', '📊 Báo cáo'], ['⚙️ Cài đặt', '🎚️ Ngưỡng']], 'one row per event, then the member rows');
     assert.ok(!idsOf(v2).includes('adm:teams'), 'no Chia đội button any more');
     assert.ok(!v2.text.includes('Chia đội') && !v2.text.includes('Tự chia'));
     const disabled = (id) => v2.buttons.find((b) => b.custom_id === id).disabled === true;
     assert.equal(disabled('adm:create'), false);
     assert.equal(disabled('adm:scrimModal'), false);
-    for (const id of ['adm:lock:none-scrim', 'adm:regexp:none-scrim', 'adm:lock:none-war', 'tm:pub:none', 'adm:regexp:none-war']) assert.equal(disabled(id), true, id);
+    for (const id of ['adm:lock:none-scrim', 'adm:regexp:none-scrim', 'adm:unreg:none-scrim', 'adm:lock:none-war', 'tm:pub:none', 'adm:regexp:none-war']) assert.equal(disabled(id), true, id);
     assert.equal(disabled('adm:report'), false);
     assert.ok(!v2.text.includes('Game:'), 'no roster import -> no game line');
+  });
+  it('scrim card: its own "👥 Chưa đăng ký" button carries the scrim event id', () => {
+    const scrim = makeEvent({ _id: '700000000000000077', kind: 'scrim', side: 'main', title: 'Scrim T5 20:30 (10/12)' });
+    const v2 = assertV2Message(buildPanel({ cards: [{ kind: 'scrim', event: scrim, stats: statsFor(scrim, regsOf(5), { unregistered: 3 }) }] }));
+    assert.deepEqual(v2.buttons.map((b) => b.custom_id).slice(0, 4), ['adm:scrimModal', 'adm:lock:700000000000000077', 'adm:regexp:700000000000000077', 'adm:unreg:700000000000000077']);
+    assert.equal(v2.buttons.find((b) => b.custom_id === 'adm:unreg:700000000000000077').label, '👥 Chưa đăng ký');
+    assert.equal(v2.buttons.find((b) => b.custom_id === 'adm:unreg:700000000000000077').disabled, false);
   });
   it('open event: title, status, deadline, counts, warnings; "Chốt" enabled', () => {
     const event = makeEvent();

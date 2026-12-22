@@ -390,6 +390,14 @@ describe('adm:unreg / adm:unregping / adm:roster handlers', () => {
     assert.match(v.texts[1], /^\*\*⏳ CHƯA ĐĂNG KÝ \(119\)\*\*/); // no game roster: a single block
     assert.deepEqual(v.buttons.map((c) => c.custom_id), [`adm:unregping:${EID}`, 'adm:gmap', 'adm:unreg:r']);
   });
+  it('adm:unreg:<eid>: a scrim list carries its own event id on the reminder and refresh buttons (not the main war ids)', async () => {
+    stored = { ...stored, kind: 'scrim', side: 'main', title: 'Scrim T5 20:30 (10/12)' };
+    const { i, log } = interaction();
+    await adminHandler.handle(i, ['adm', 'unreg', EID]);
+    const v = assertV2Message(last(log));
+    assert.match(v.texts[0], /Scrim T5 20:30/);
+    assert.deepEqual(v.buttons.map((c) => c.custom_id), [`adm:unregping:${EID}`, 'adm:gmap', `adm:unreg:r:${EID}`]);
+  });
   it('adm:unreg: leave is retired - no "ĐANG XIN NGHỈ" block, people with a leave request are plain unregistered, and the leave service is not read; auto:leave rows still count as registered', async () => {
     leaveIds = new Set([sid(1), sid(2), sid(3), sid(4)]);
     regs.push({ discordId: sid(3), status: 'join', displayName: 'Tự đk' });

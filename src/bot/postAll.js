@@ -11,6 +11,7 @@ const eventPanel = require('./eventPanel');
 const gatePanel = require('./gatePanel');
 const { checkRoles, PROBLEM_TEXT } = require('./gateRoles');
 const { eventAdminChannelOf } = require('../services/eventService');
+const warService = require('../services/warService');
 const { logEvent } = require('../eventLog');
 
 const LABELS = { dashboard: '🏯 Bảng điều khiển', gn: '🎮 Bảng liên kết tên', mailbox: '📮 Hòm thư', events: '🎉 Bảng quản lý sự kiện', gate: '🚪 Cổng vào' };
@@ -32,8 +33,9 @@ async function run(key, channelId, reason, post) {
 // null when the gate panel can be posted, else the skip line (without the label): needs the gate channel and a member role the bot can hand out.
 function gateSkipReason(config, guild) {
   if (!config.gateChannelId) return `chưa chọn kênh welcome — ${GATE_SETUP_HINT}`;
-  if (!config.memberRoleId) return 'chưa chọn role thành viên (ở màn /setup chính)';
-  const bad = checkRoles(guild, [{ kind: 'member', id: config.memberRoleId }]);
+  const roleIds = warService.guildRoleIdsOf(config);
+  if (!roleIds.length) return 'chưa chọn role thành viên (ở màn /setup chính)';
+  const bad = checkRoles(guild, roleIds.map((id) => ({ kind: 'member', id })), config);
   if (bad.length) return `role thành viên chưa hợp lệ (${PROBLEM_TEXT[bad[0].problem]}) — kiểm tra quyền và thứ tự role của bot`;
   return null;
 }

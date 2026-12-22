@@ -321,11 +321,12 @@ async function onTk(interaction, eventId, action) {
       return (m && m.displayName) || (u && (u.globalName || u.username)) || `<@${id}>`;
     };
     const config = await getConfigOrDefault(guildId);
-    // with a member role set, only people holding it can be linked (like bots / yourself, the others are skipped)
+    // with member role lists configured, only holders of any listed role can be linked (like bots / yourself, the others are skipped)
+    const memberRoleIds = warService.trackedRoleIdsOf(config);
     const lacksRole = (id) => {
-      if (!config.memberRoleId || !interaction.members || !interaction.members.get) return false;
+      if (!memberRoleIds.length || !interaction.members || !interaction.members.get) return false;
       const member = interaction.members.get(id);
-      return member ? !hasRole(member, config.memberRoleId) : Boolean(users && users.get && users.get(id)); // a user without a member is not in the guild
+      return member ? !memberRoleIds.some((rid) => hasRole(member, rid)) : Boolean(users && users.get && users.get(id)); // a user without a member is not in the guild
     };
     const odd = ids.filter(lacksRole);
     for (const id of odd) notes.push(`⚠️ Bỏ qua ${nameOf(id)}: không có role thành viên bang`);

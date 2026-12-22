@@ -1,5 +1,5 @@
 // The "registration is open" role ping: when the scheduler auto-posts a war message and the guild turned schedule.openPing on, ONE extra short
-// message tags the member role (config.memberRoleId) so people tick their registration. Only that role is allowed to be mentioned; nothing
+// message tags the roles allowed to register for the event so people tick their registration. Only those roles are allowed to be mentioned; nothing
 // here may fail the war post (the caller also catches). At most once per war: warService.claimOpenPing takes the right first.
 const warService = require('../services/warService');
 const { discordTs } = require('../utils/time');
@@ -44,7 +44,7 @@ function buildUserOpenPing(event, userIds) {
   }));
 }
 
-// Main-guild members to tag individually (member role when set, war roles when restricted, never the branch role).
+// Main-guild members to tag individually (holders of the main-war list roles, branch-list holders excluded, never bots).
 // -> ids, or null when the member list cannot be fetched / is not complete.
 async function openPingUserIds(client, config, event) {
   if (!client || !client.guilds) return null;
@@ -56,7 +56,7 @@ async function openPingUserIds(client, config, event) {
       .filter((m) => {
         if (m.user && m.user.bot) return false;
         const roleIds = m.roles && m.roles.cache ? [...m.roles.cache.keys()] : [];
-        return warService.memberEligible(config, roleIds, event) && (!config.memberRoleId || roleIds.includes(config.memberRoleId));
+        return warService.memberEligible(config, roleIds, event);
       })
       .map((m) => m.id);
   } catch (err) {
@@ -65,11 +65,14 @@ async function openPingUserIds(client, config, event) {
   }
 }
 
-// The roles to tag: the ones allowed to register for this kind, else the member role.
+// The roles to tag: the ones allowed to register for this kind, else the matching member list (scrims are open to all
+// guild members, so they fall back to the tracked union; main/branch wars never tag the other side's roles).
 function openPingRoleIds(config, event) {
   const eligible = warService.eligibleRoleIdsOf(config, event);
   if (eligible.length) return eligible;
-  return config && config.memberRoleId ? [config.memberRoleId] : [];
+  if (warService.kindOf(event) === 'scrim') return warService.trackedRoleIdsOf(config);
+  if (warService.sideOf(event) === 'branch') return warService.branchRoleIdsOf(config);
+  return warService.warRoleIdsOf(config);
 }
 
 // -> true when the ping went out. `event` = the posted war (channelId / messageId set).

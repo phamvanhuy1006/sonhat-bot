@@ -14,6 +14,7 @@ const { buildEventDocx } = require('../../services/eventDocx');
 const { plainClass } = require('../../services/lineupStyle');
 const { loadGameNames } = require('../gameNames');
 const eventService = require('../../services/eventService');
+const warService = require('../../services/warService');
 const { getConfigOrDefault } = require('../../services/guildConfigService');
 const { isAdmin } = require('../permissions');
 const { buildEventModal, buildExtendModal } = require('../ui/settingsModal');
@@ -183,9 +184,12 @@ const fieldsOf = (interaction) => {
   return { title: get('title'), category: category || '', description: get('description'), ...(has('time') ? { time: get('time') } : {}), people: get('people') };
 };
 
+// The role tagged by a "tag members" event card: the first role in the Bang chiến list (legacy single member role included).
+const eventTagRoleId = (config) => warService.warRoleIdsOf(config)[0] || null;
+
 // The preview of a draft: the card as it will be posted + the toggles.
 function previewOf(draftId, draft, config, note = null) {
-  return buildEventPreview({ event: { _id: 'preview', guildId: draft.guildId, ...draft.value }, draftId, tag: draft.tag, allowMaybe: draft.allowMaybe, hasRole: Boolean(config.memberRoleId), note });
+  return buildEventPreview({ event: { _id: 'preview', guildId: draft.guildId, ...draft.value }, draftId, tag: draft.tag, allowMaybe: draft.allowMaybe, hasRole: Boolean(eventTagRoleId(config)), note });
 }
 
 // The complete event value is known: show the preview (nothing is created yet).
@@ -311,7 +315,7 @@ async function onDraft(interaction, config, action, draftId) {
   if (!draft) return show(DRAFT_EXPIRED);
   if (action === 'drcancel') return show('Đã huỷ bản nháp, chưa đăng gì.');
   if (action === 'drtag') {
-    if (config.memberRoleId) draft.tag = !draft.tag;
+    if (eventTagRoleId(config)) draft.tag = !draft.tag;
     return interaction.editReply(previewOf(draftId, draft, config));
   }
   if (action === 'drmaybe') {
@@ -331,7 +335,7 @@ async function onDraft(interaction, config, action, draftId) {
     logEvent('event', 'create', { ...ixCtx(interaction), result: 'invalid', why: 'stale_draft' });
     return back(`❌ ${value.startAt <= now ? 'Giờ bắt đầu' : 'Hạn đăng ký'} đã qua trong lúc xem trước. Bấm lại nút để chọn giờ mới.`);
   }
-  const tagRoleId = draft.tag && config.memberRoleId ? config.memberRoleId : null;
+  const tagRoleId = draft.tag ? eventTagRoleId(config) : null;
   const event = await eventService.createEvent({ guildId: interaction.guildId, ...value, allowMaybe: draft.allowMaybe, createdBy: interaction.user.id });
   const info = { category: value.category, min: value.minParticipants, max: value.capacity, tag: Boolean(tagRoleId), allowMaybe: draft.allowMaybe };
   let posted;

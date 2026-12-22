@@ -146,7 +146,7 @@ describe('scheduler auto-creates the branch war alongside the main war', () => {
 describe('scheduler reminders are side-aware', () => {
   const member = (id, roleIds, bot = false) => ({ id, user: { bot }, roles: { cache: new Map(roleIds.map((r) => [r, { id: r }])) } });
 
-  it('main war reminds main members only; branch war reminds branch member role holders, in their own channel', async () => {
+  it('main war reminds main-list holders only; branch war reminds branch-list holders, in their own channel', async () => {
     const main = { _id: oid(31), guildId: GUILD, kind: 'war', side: 'main', title: 'Bang chiến T7 20:00 (12/12)', startAt: SAT_2000, deadlineAt: SAT_1800, channelId: 'c-chan', messageId: 'm1' };
     const branch = { _id: oid(32), guildId: GUILD, kind: 'war', side: 'branch', title: 'Bang nhánh T7 20:00 (12/12)', startAt: SAT_2000, deadlineAt: SAT_1800, channelId: 'c-branch', messageId: 'm2' };
     warService.findDueReminders = async () => [main, branch];
@@ -171,7 +171,7 @@ describe('scheduler reminders are side-aware', () => {
     assert.ok(branchMsg, 'branch reminder sent in the branch channel');
     assert.ok(mainMsg.content.includes(`<@${sid(1)}>`));
     assert.ok(!mainMsg.content.includes(`<@${sid(2)}>`), 'branch role excluded from the main reminder');
-    assert.ok(!mainMsg.content.includes(`<@${sid(3)}>`), 'without the member role excluded from the main reminder');
+    assert.ok(mainMsg.content.includes(`<@${sid(3)}>`), 'any role in the main list is reminded');
     assert.ok(!mainMsg.content.includes(`<@${sid(4)}>`), 'bot excluded');
     assert.ok(branchMsg.content.includes(`<@${sid(2)}>`), 'branch role pinged for the branch war');
     assert.ok(!branchMsg.content.includes(`<@${sid(1)}>`), 'main member not pinged for the branch war');

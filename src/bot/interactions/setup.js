@@ -18,6 +18,7 @@ const { inboxOf } = require('./mailbox');
 const { NO_PERMISSION, eph } = require('./common');
 const { logEvent, ixCtx } = require('../../eventLog');
 const voiceHang = require('../voiceHang');
+const memberSync = require('../../services/memberSync');
 
 // SHA-256 fingerprint of the installed mailbox public key (null when there is none): the owner compares it with the keygen output.
 function mailKeyFingerprint() {
@@ -36,8 +37,9 @@ async function setupView(interaction, config, note, view = null) {
   if (view === 'voice') return buildSetupView(config, note, { guild, view, voiceStatus: voiceHang.statusLine(guild, config) });
   if (view === 'mb') return buildSetupView(config, note, { guild, view, mailReady: mailboxReady(), mailFingerprint: mailKeyFingerprint() });
   let memberCount;
-  if (config.memberRoleId && guild && guild.members && guild.members.cache && isComplete(guild)) {
-    memberCount = [...guild.members.cache.values()].filter((m) => !(m.user && m.user.bot) && m.roles && m.roles.cache && m.roles.cache.has(config.memberRoleId)).length;
+  const trackedRoleIds = warService.trackedRoleIdsOf(config);
+  if (trackedRoleIds.length && guild && guild.members && guild.members.cache && isComplete(guild)) {
+    memberCount = [...guild.members.cache.values()].filter((m) => !(m.user && m.user.bot) && m.roles && m.roles.cache && trackedRoleIds.some((id) => m.roles.cache.has(id))).length;
   }
   // manager roles that belong to a bot / integration (role.managed, or role.tags.botId)
   const roles = guild && guild.roles && guild.roles.cache;
@@ -70,6 +72,7 @@ async function handle(interaction, parts) {
   const values = interaction.values || [];
   let note;
   let view = null;
+  let rolesChanged = false;
   switch (parts[1]) {
     case 'announce':
       config = await updateConfig(interaction.guildId, { announceChannelId: values[0] || null });
@@ -87,8 +90,9 @@ async function handle(interaction, parts) {
     case 'warroles':
     case 'scrimroles': {
       view = 'adv';
-      const roleIds = [...new Set(values)];
-      config = await updateConfig(interaction.guildId, parts[1] === 'warroles' ? { warRoleIds: roleIds } : { scrimRoleIds: roleIds });
+      const roleIds = [...new Set(values)].filter(Boolean);
+      config = await updateConfig(interaction.guildId, parts[1] === 'warroles' ? { warRoleIds: roleIds, memberRoleId: null } : { scrimRoleIds: roleIds });
+      rolesChanged = true;
       logEvent('setup', 'role_set', { ...ixCtx(interaction), select: parts[1], count: roleIds.length });
       break;
     }
@@ -96,10 +100,13 @@ async function handle(interaction, parts) {
       config = await updateConfig(interaction.guildId, { adminRoleIds: values });
       logEvent('setup', 'channel_set', { ...ixCtx(interaction), select: 'roles', count: values.length });
       break;
-    case 'member':
-      config = await updateConfig(interaction.guildId, { memberRoleId: values[0] || null });
-      logEvent('setup', 'channel_set', { ...ixCtx(interaction), select: 'member', set: Boolean(values[0]) });
+    case 'member': {
+      const roleIds = [...new Set(values)].filter(Boolean);
+      config = await updateConfig(interaction.guildId, { warRoleIds: roleIds, memberRoleId: null });
+      rolesChanged = true;
+      logEvent('setup', 'role_set', { ...ixCtx(interaction), select: 'member', count: roleIds.length });
       break;
+    }
     case 'postall': {
       const results = await postAllPanels(interaction.client, config, interaction.guild);
       logResults(ixCtx(interaction), results);
@@ -225,16 +232,25 @@ async function handle(interaction, parts) {
     }
     case 'gatebranchrole': {
       view = 'gate2';
-      // the branch role is handed out on approval: it must be safe like the other gate roles (checked here, and again by the health lines)
-      const problem = values[0] ? roleProblem(interaction.guild, values[0], config, 'branch') : null;
-      if (problem && problem !== 'no_manage_roles' && problem !== 'no_bot') {
-        note = `⚠️ Role bang nhánh <@&${values[0]}> chưa lưu: ${PROBLEM_TEXT[problem]}.`;
-        logEvent('setup', 'channel_set', { ...ixCtx(interaction), select: 'gatebranchrole', set: false, problem });
+      const roleIds = [...new Set(values)].filter(Boolean).slice(0, 10);
+      // the branch roles are handed out on approval: they must be safe like the other gate roles (checked here, and again by the health lines)
+      let problem = null;
+      for (const roleId of roleIds) {
+        const found = roleProblem(interaction.guild, roleId, config, 'branch');
+        if (found && found !== 'no_manage_roles' && found !== 'no_bot') {
+          problem = { roleId, problem: found };
+          break;
+        }
+      }
+      if (problem) {
+        note = `⚠️ Role bang nhánh <@&${problem.roleId}> chưa lưu: ${PROBLEM_TEXT[problem.problem]}.`;
+        logEvent('setup', 'channel_set', { ...ixCtx(interaction), select: 'gatebranchrole', set: false, problem: problem.problem });
         break;
       }
-      config = await updateConfig(interaction.guildId, { gateBranchRoleId: values[0] || null });
-      logEvent('setup', 'channel_set', { ...ixCtx(interaction), select: 'gatebranchrole', set: Boolean(values[0]) });
-      note = values[0] ? '🌿 Đã lưu role bang nhánh. Form xin vào giờ có thêm lựa chọn Bang chiến / Bang nhánh.' : '🌿 Đã tắt lựa chọn bang nhánh.';
+      config = await updateConfig(interaction.guildId, { branchRoleIds: roleIds, gateBranchRoleId: roleIds[0] || null });
+      rolesChanged = true;
+      logEvent('setup', 'channel_set', { ...ixCtx(interaction), select: 'gatebranchrole', set: roleIds.length > 0, count: roleIds.length });
+      note = roleIds.length ? '🌿 Đã lưu role bang nhánh. Form xin vào giờ có thêm lựa chọn Bang chiến / Bang nhánh.' : '🌿 Đã tắt lựa chọn bang nhánh.';
       break;
     }
     case 'branchwarChan': {
@@ -288,6 +304,10 @@ async function handle(interaction, parts) {
     }
     default:
       return;
+  }
+  if (rolesChanged) {
+    await memberSync.syncGuild(interaction.guild, config);
+    await refreshAfterToggle(interaction.client, interaction.guildId);
   }
   return interaction.editReply(await setupView(interaction, config, note, view));
 }

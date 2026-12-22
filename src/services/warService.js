@@ -54,8 +54,28 @@ const sideOf = (event) => {
   if (event.side === 'branch' || event.side === 'main') return event.side;
   return /^Bang nhánh /.test(String(event.title || '')) ? 'branch' : 'main';
 };
-const isBranchMode = (config) => Boolean(config && config.gateBranchRoleId);
-const branchWarEnabled = (config) => Boolean(config && config.gateBranchRoleId && config.branchWarChannelId);
+const roleListOf = (value) => (Array.isArray(value) ? value.filter(Boolean) : []);
+const uniqIds = (ids) => [...new Set(ids.filter(Boolean))];
+
+// Bang chiến / Bang nhánh / Scrim are each a LIST of roles. Holding any role in a list is enough; the same member holding
+// several of them is still one member. Older guilds that still store a single role keep working through the fallbacks.
+const warRoleIdsOf = (config) => {
+  const list = roleListOf(config && config.warRoleIds);
+  if (list.length) return list;
+  return config && config.memberRoleId ? [config.memberRoleId] : [];
+};
+const branchRoleIdsOf = (config) => {
+  const list = roleListOf(config && config.branchRoleIds);
+  if (list.length) return list;
+  return config && config.gateBranchRoleId ? [config.gateBranchRoleId] : [];
+};
+const scrimRoleIdsOf = (config) => roleListOf(config && config.scrimRoleIds);
+const trackedRoleIdsOf = (config) => uniqIds([...warRoleIdsOf(config), ...branchRoleIdsOf(config), ...scrimRoleIdsOf(config)]);
+// Roles that make somebody a guild member (the gate and the "already a member" check do not treat scrim-only roles as membership).
+const guildRoleIdsOf = (config) => uniqIds([...warRoleIdsOf(config), ...branchRoleIdsOf(config)]);
+
+const isBranchMode = (config) => branchRoleIdsOf(config).length > 0;
+const branchWarEnabled = (config) => Boolean(isBranchMode(config) && config.branchWarChannelId);
 const cardKindOf = (event) => {
   if (kindOf(event) === 'scrim') return 'scrim';
   return sideOf(event) === 'branch' ? 'war-branch' : 'war';
@@ -80,68 +100,48 @@ function announceChannelOf(config, kindOrEvent) {
 }
 
 // Roles allowed to register for a kind ('war' | 'scrim' | an event). Empty = no restriction: everybody.
-// For a branch war, the branch role is the required positive role.
+// Each list is independent: scrims use scrimRoleIds, branch wars branchRoleIds, main wars warRoleIds.
 function eligibleRoleIdsOf(config, kindOrEvent) {
   const kind = typeof kindOrEvent === 'string' ? kindOrEvent : kindOf(kindOrEvent);
-  if (kind === 'scrim') {
-    const base = Array.isArray(config && config.scrimRoleIds) ? config.scrimRoleIds.filter(Boolean) : [];
-    // Scrims are shared by both guilds: the branch role is eligible too when the branch split is on (not when scrims are open to all).
-    if (base.length && isBranchMode(config) && !base.includes(config.gateBranchRoleId)) return [...base, config.gateBranchRoleId];
-    return base;
-  }
-  if (typeof kindOrEvent !== 'string' && sideOf(kindOrEvent) === 'branch') {
-    if (config && config.gateBranchRoleId) return [config.gateBranchRoleId];
-    return Array.isArray(config && config.warRoleIds) ? config.warRoleIds.filter(Boolean) : [];
-  }
-  return Array.isArray(config && config.warRoleIds) ? config.warRoleIds.filter(Boolean) : [];
+  if (kind === 'scrim') return scrimRoleIdsOf(config);
+  if (typeof kindOrEvent !== 'string' && sideOf(kindOrEvent) === 'branch') return branchRoleIdsOf(config);
+  return warRoleIdsOf(config);
 }
 
-// Roles shown to members as "who may register" (refusal text / war message): branch role for branch wars, the configured
-// war roles for main wars, else the member role when the branch split is on.
+// Roles shown to members as "who may register" (refusal text / war message).
 function displayRoleIdsOf(config, event) {
-  if (kindOf(event) === 'scrim') return eligibleRoleIdsOf(config, 'scrim');
-  if (sideOf(event) === 'branch') {
-    if (config && config.gateBranchRoleId) return [config.gateBranchRoleId];
-    return Array.isArray(config && config.warRoleIds) ? config.warRoleIds.filter(Boolean) : [];
-  }
-  const warRoles = Array.isArray(config && config.warRoleIds) ? config.warRoleIds.filter(Boolean) : [];
-  if (warRoles.length) return warRoles;
-  return isBranchMode(config) && config.memberRoleId ? [config.memberRoleId] : [];
+  if (kindOf(event) === 'scrim') return scrimRoleIdsOf(config);
+  if (sideOf(event) === 'branch') return branchRoleIdsOf(config);
+  return warRoleIdsOf(config);
 }
 
 const hasRole = (roles, id) => (roles instanceof Set ? roles.has(id) : Array.isArray(roles) ? roles.includes(id) : false);
+const hasAnyRole = (roles, ids) => ids.some((id) => hasRole(roles, id));
 
 // Can a member holding `roles` register for `event`? One predicate for clicks, counts, reminders, pings and role pruning.
-// - scrim: shared by both guilds, restricted by scrimRoleIds only (empty = everybody).
-// - branch war: only holders of the branch role (gateBranchRoleId).
-// - main war: restricted by warRoleIds; with the branch split on, holders of the branch role are excluded and the member
-//   role (when set) is required.
+// - scrim: restricted by scrimRoleIds only (empty = everybody).
+// - branch war: any role in branchRoleIds.
+// - main war: any role in warRoleIds; with the branch split on, branch-list holders are excluded from the main war.
 function memberEligible(config, roles, event) {
   const kind = kindOf(event);
   if (kind === 'scrim') {
-    const allowed = eligibleRoleIdsOf(config, 'scrim');
-    return !allowed.length || allowed.some((id) => hasRole(roles, id));
+    const allowed = scrimRoleIdsOf(config);
+    return !allowed.length || hasAnyRole(roles, allowed);
   }
   if (sideOf(event) === 'branch') {
-    const branchRoleId = config && config.gateBranchRoleId;
-    return Boolean(branchRoleId && hasRole(roles, branchRoleId));
+    const branchRoles = branchRoleIdsOf(config);
+    return Boolean(branchRoles.length && hasAnyRole(roles, branchRoles));
   }
-  const allowed = Array.isArray(config && config.warRoleIds) ? config.warRoleIds.filter(Boolean) : [];
-  if (allowed.length && !allowed.some((id) => hasRole(roles, id))) return false;
-  if (isBranchMode(config)) {
-    if (hasRole(roles, config.gateBranchRoleId)) return false;
-    if (config.memberRoleId && !hasRole(roles, config.memberRoleId)) return false;
-  }
+  const allowed = warRoleIdsOf(config);
+  if (allowed.length && !hasAnyRole(roles, allowed)) return false;
+  if (isBranchMode(config) && hasAnyRole(roles, branchRoleIdsOf(config))) return false;
   return true;
 }
 
-// Whether the guild tracks a list / count for this event: the member role is set or the event has a role restriction
-// (branch split itself counts as a restriction for a main war).
+// Whether the guild tracks a list / count for this event: any member role list is configured.
 function tracksEvent(config, event) {
   if (!config) return false;
-  if (config.memberRoleId) return true;
-  if (eligibleRoleIdsOf(config, event).length) return true;
-  return kindOf(event) === 'war' && sideOf(event) === 'main' && isBranchMode(config);
+  return trackedRoleIdsOf(config).length > 0;
 }
 
 // Reminder time for an event, or null when off or already past (avoid pinging right after posting).
@@ -443,6 +443,13 @@ module.exports = {
   announceChannelOf,
   eligibleRoleIdsOf,
   displayRoleIdsOf,
+  warRoleIdsOf,
+  branchRoleIdsOf,
+  scrimRoleIdsOf,
+  trackedRoleIdsOf,
+  guildRoleIdsOf,
+  hasRole,
+  hasAnyRole,
   memberEligible,
   tracksEvent,
   SCRIM_DUPLICATE_WINDOW,

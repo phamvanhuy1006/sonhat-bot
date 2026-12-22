@@ -3,20 +3,20 @@ const defaults = require('../../config/defaults');
 const { summarize, classId } = require('../services/registrationService');
 const { layoutOf, partyCount } = require('../services/teamService');
 const { memberInfo, groupUnregistered, tracked } = require('../services/rosterService');
+const warService = require('../services/warService');
 const { isComplete } = require('./memberCache');
 
-// Plain infos of the cached members when the guild tracks people by role (member role or a registration role) and the cache is
+// Plain infos of the cached members when the guild tracks people by role list (Bang chiến / Bang nhánh / scrim) and the cache is
 // known to be complete, else null (a partial cache would show a wrong number).
 function completeInfos(guild, config) {
   if (!config || !guild || !guild.members || !guild.members.cache || !isComplete(guild)) return null;
-  const trackedRoles = [config.memberRoleId, ...(config.warRoleIds || []), ...(config.scrimRoleIds || []), config.gateBranchRoleId].filter(Boolean);
-  if (!trackedRoles.length) return null;
+  if (!warService.trackedRoleIdsOf(config).length) return null;
   return [...guild.members.cache.values()].map(memberInfo);
 }
 
-// True when the member role is set, the cache is complete and nobody (bots aside) holds the role: nothing to count or remind.
+// True when role lists are configured, the cache is complete and nobody (bots aside) holds any listed role: nothing to count or remind.
 function roleIsEmpty(guild, config, infos = completeInfos(guild, config)) {
-  if (!config || !config.memberRoleId) return false;
+  if (!config || !warService.trackedRoleIdsOf(config).length) return false;
   return infos !== null && tracked(infos, config).length === 0;
 }
 

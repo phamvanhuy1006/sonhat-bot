@@ -24,6 +24,7 @@ const ui = require('../ui/gate');
 const { plainClass } = require('../../services/lineupStyle');
 const { NO_PERMISSION, eph } = require('./common');
 const { logEvent, ixCtx } = require('../../eventLog');
+const warService = require('../../services/warService');
 
 const GATE_OFF = '🚪 Cổng vào đang tắt, hãy nhờ quản lý.';
 const ALREADY_MEMBER = '✅ Bạn đã là thành viên bang.';
@@ -40,6 +41,12 @@ const STATUS_TEXT = { approved: 'đã được duyệt', rejected: 'đã bị t�
 const fromMessage = (interaction) => typeof interaction.isFromMessage === 'function' && interaction.isFromMessage();
 const fromEphemeral = (interaction) => fromMessage(interaction) && Boolean(interaction.message && interaction.message.flags && typeof interaction.message.flags.has === 'function' && interaction.message.flags.has(MessageFlags.Ephemeral));
 const holds = (member, roleId) => Boolean(roleId) && memberRoleIds(member).includes(roleId);
+const holdsAny = (member, roleIds) => {
+  const held = memberRoleIds(member);
+  return roleIds.some((roleId) => held.includes(roleId));
+};
+const guildRolesOf = (config) => warService.guildRoleIdsOf(config);
+const branchRolesOf = (config) => warService.branchRoleIdsOf(config);
 
 // The clicking member as a GuildMember (roles.add exists): the interaction's own when cached, else fetched.
 async function memberOf(interaction) {
@@ -69,7 +76,7 @@ const nameStep = (note = null) => ui.buildNameStep({ note });
 async function entryBlock(interaction, config) {
   if (!isOn(config, 'gate')) return ui.ephemeral(GATE_OFF);
   const member = await memberOf(interaction);
-  if (holds(member, config.memberRoleId)) return ui.ephemeral(ALREADY_MEMBER);
+  if (holdsAny(member, guildRolesOf(config))) return ui.ephemeral(ALREADY_MEMBER);
   const pending = await gateService.findPending(interaction.guildId, interaction.user.id);
   if (pending) return ui.buildPendingNotice(pending);
   const recent = await gateService.recentDecision(interaction.guildId, interaction.user.id);
@@ -89,7 +96,7 @@ async function guestBlock(interaction, config) {
   if (!isOn(config, 'gate')) return ui.ephemeral(GATE_OFF);
   if (!config.guestRoleId) return ui.ephemeral(GUEST_GONE_NOW);
   const member = await memberOf(interaction);
-  if (holds(member, config.memberRoleId)) return ui.ephemeral(ALREADY_MEMBER);
+  if (holdsAny(member, guildRolesOf(config))) return ui.ephemeral(ALREADY_MEMBER);
   if (holds(member, config.guestRoleId)) return ui.ephemeral(ALREADY_GUEST);
   return null;
 }
@@ -307,8 +314,8 @@ async function sendRequest(interaction, config, { roster, choice, className, uid
     entry: choice.entry,
     classText,
     warnings: cardWarnings({ createdAt: createdAtOf(interaction.user.id), holder }),
-    branchRoleId: config.gateBranchRoleId || null,
-    targetText: config.gateBranchRoleId ? (target === 'branch' ? '🌿 Vào **bang nhánh**' : '⚔️ Vào **bang chiến**') : null,
+    branchRoleId: branchRolesOf(config)[0] || null,
+    targetText: branchRolesOf(config).length ? (target === 'branch' ? '🌿 Vào **bang nhánh**' : '⚔️ Vào **bang chiến**') : null,
   };
   let card = ui.buildApprovalCard(cardInfo);
 
@@ -362,7 +369,7 @@ async function openJoinForm(interaction) {
   };
   const config = await getConfigOrDefault(interaction.guildId);
   if (!isOn(config, 'gate')) return say(ui.ephemeral(GATE_OFF));
-  if (holds(interaction.member, config.memberRoleId)) return say(ui.ephemeral(ALREADY_MEMBER));
+  if (holdsAny(interaction.member, guildRolesOf(config))) return say(ui.ephemeral(ALREADY_MEMBER));
   if (!config.classes || !config.classes.length) return say(ui.ephemeral('⚠️ Bang chưa có danh sách phái, hãy báo quản lý.'));
   let block = null;
   try {
@@ -371,8 +378,9 @@ async function openJoinForm(interaction) {
     console.warn('[gate] quick check failed:', err.message);
   }
   if (block) return say(block);
-  const branchRole = config.gateBranchRoleId ? interaction.guild.roles.cache.get(config.gateBranchRoleId) : null;
-  const branch = config.gateBranchRoleId ? { mainName: config.gateGuildName || interaction.guild.name, name: (branchRole && branchRole.name) || 'Bang nhánh' } : null;
+  const branchRoleId = branchRolesOf(config)[0] || null;
+  const branchRole = branchRoleId ? interaction.guild.roles.cache.get(branchRoleId) : null;
+  const branch = branchRoleId ? { mainName: config.gateGuildName || interaction.guild.name, name: (branchRole && branchRole.name) || 'Bang nhánh' } : null;
   return interaction.showModal(ui.joinModal({ classes: config.classes, draft: draftOf(interaction), branch }));
 }
 
@@ -394,7 +402,7 @@ async function onJoinSubmit(interaction) {
   } catch {
     targets = []; // no branch select: the guild has no branch role
   }
-  const target = config.gateBranchRoleId && targets[0] === 'branch' ? 'branch' : 'war';
+  const target = branchRolesOf(config).length && targets[0] === 'branch' ? 'branch' : 'war';
   const picked = picks.length ? Number(picks[0]) : NaN;
   drafts.set(draftKey(interaction), { name: rawName, uid: uidInput, classIndex: Number.isInteger(picked) ? picked : null, target, at: Date.now() });
   const retry = (text) => interaction.editReply(ui.buildJoinRetry(`⚠️ ${text}`));
@@ -485,7 +493,7 @@ async function giveStranger(member, config, guild) {
 
 // The card says what failed and stays pending (buttons kept); the manager also gets the same text, ephemeral.
 async function alertCard(interaction, request, alert, config) {
-  const payload = { texts: messageTexts(interaction.message), requestId: String(request._id), alert, target: request.target, branchRoleId: config && config.gateBranchRoleId };
+  const payload = { texts: messageTexts(interaction.message), requestId: String(request._id), alert, target: request.target, branchRoleId: config && (branchRolesOf(config)[0] || null) };
   await interaction.editReply(ui.buildAlertCard(payload));
   return interaction.followUp(eph(`⚠️ Chưa xử lý được, yêu cầu vẫn đang chờ:\n${alert}`, { allowedMentions: { parse: [] } }));
 }
@@ -531,8 +539,10 @@ async function dmMember(member, text) {
 // -> { alert } (still pending) | { uidClash: text } (still pending, the caller cancels it) | { gone: true } (member left) | { lost: true } (somebody else decided) | { notes, classRole }
 async function grantMembership(interaction, request, config, by, target = request.target === 'branch' ? 'branch' : 'war') {
   const guild = interaction.guild;
-  if (!config.memberRoleId) return { alert: '• Chưa chọn role thành viên trong /setup.' };
-  if (target === 'branch' && !config.gateBranchRoleId) return { alert: '• Chưa chọn role bang nhánh trong /setup: duyệt bang chiến, hoặc chọn role bang nhánh trước.' };
+  const baseRoleId = warService.warRoleIdsOf(config)[0] || null;
+  const branchRoleId = branchRolesOf(config)[0] || null;
+  if (target === 'branch' && !branchRoleId) return { alert: '• Chưa chọn role bang nhánh trong /setup: duyệt bang chiến, hoặc chọn role bang nhánh trước.' };
+  if (target !== 'branch' && !baseRoleId) return { alert: '• Chưa chọn role thành viên (Bang chiến) trong /setup hoặc bảng điều khiển → 🎭 Role thành viên.' };
   const member = await fetchMember(guild, request.discordId);
   if (!member) return { gone: true };
 
@@ -552,9 +562,10 @@ async function grantMembership(interaction, request, config, by, target = reques
     classSkipped = classRole;
     classRole = null;
   }
-  const roles = [{ kind: 'member', id: config.memberRoleId }];
+  const roles = [];
+  if (baseRoleId) roles.push({ kind: 'member', id: baseRoleId });
   if (classRole) roles.push({ kind: 'class', id: classRole.id, name: request.className });
-  if (target === 'branch') roles.push({ kind: 'branch', id: config.gateBranchRoleId });
+  if (target === 'branch' && branchRoleId !== baseRoleId) roles.push({ kind: 'branch', id: branchRoleId });
   const plan = rolePlan(member, roles);
   const bad = checkRoles(guild, plan, config);
   if (bad.length) {
@@ -643,7 +654,7 @@ async function grantMembership(interaction, request, config, by, target = reques
   }
 
   // 5. tell the member
-  const branchLine = target === 'branch' ? `🌿 Bạn vào **bang nhánh** (<@&${config.gateBranchRoleId}>).\n\n` : '';
+  const branchLine = target === 'branch' ? `🌿 Bạn vào **bang nhánh** (<@&${branchRoleId}>).\n\n` : '';
   const dm = await dmMember(member, `${branchLine}${gateService.welcomeMemberText(config, guild)}`);
   if (dm !== true) {
     logEvent('gate', 'dm_failed', { ...ixCtx(interaction), rid: String(request._id), kind: 'approve', err: dm });
@@ -703,8 +714,7 @@ async function onRevoke(interaction, id) {
   const member = await fetchMember(interaction.guild, request.discordId);
   if (member) {
     const classRole = findClassRole(interaction.guild, request.className);
-    const branchRole = request.target === 'branch' && config.gateBranchRoleId && !unsafeRole(interaction.guild, config.gateBranchRoleId, config, 'branch') ? config.gateBranchRoleId : null;
-    const remove = [config.memberRoleId, classRole && !unsafeRole(interaction.guild, classRole.id, config, 'class') ? classRole.id : null, branchRole].filter((rid) => rid && holds(member, rid));
+    const remove = [...guildRolesOf(config), classRole && !unsafeRole(interaction.guild, classRole.id, config, 'class') ? classRole.id : null].filter((rid) => rid && holds(member, rid));
     try {
       if (remove.length) await member.roles.remove(remove, `Gate: thu hồi bởi ${interaction.user.id}`);
     } catch (err) {

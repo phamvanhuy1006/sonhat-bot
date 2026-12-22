@@ -1,8 +1,9 @@
-// Losing a role that allows registration (warRoleIds / scrimRoleIds) takes a member out of that kind's open or locked
-// events: the registration would otherwise keep a place though they can no longer join. A change of the member role (which
-// drives the "chưa đăng ký" numbers) or a gain of an eligible role just repaints the posted messages. Other roles are ignored.
+// Losing a role that allows registration (warRoleIds / branchRoleIds / scrimRoleIds) takes a member out of that kind's open or locked
+// events: the registration would otherwise keep a place though they can no longer join. A change of the tracked roles (which
+// drives the "chưa đăng ký" numbers) or a gain of an eligible role just repaints the posted messages and syncs discord_members. Other roles are ignored.
 const warService = require('../services/warService');
 const guildConfigService = require('../services/guildConfigService');
+const memberSync = require('../services/memberSync');
 const memberCache = require('./memberCache');
 const leaverRegs = require('./leaverRegs');
 const { scheduleRefresh, schedulePanelRefresh } = require('./refresher');
@@ -18,14 +19,9 @@ function changedAny(before, after) {
   return false;
 }
 
-// Roles whose gain / loss can change the war / scrim table or its numbers.
+// Roles whose gain / loss can change the war / scrim tables, its numbers, or the discord_members rows.
 function relevantIds(config) {
-  return new Set([
-    ...warService.eligibleRoleIdsOf(config, 'war'),
-    ...warService.eligibleRoleIdsOf(config, 'scrim'),
-    config.memberRoleId,
-    config.gateBranchRoleId,
-  ].filter(Boolean));
+  return new Set(warService.trackedRoleIdsOf(config));
 }
 
 async function onMemberRolesChange(oldMember, newMember) {
@@ -44,6 +40,11 @@ async function onMemberRolesChange(oldMember, newMember) {
       if (!regs.some((r) => r.discordId === newMember.id)) return [];
       return warService.memberEligible(config, [...after], event) ? [] : [newMember.id];
     }, 'role_lost');
+    try {
+      await memberSync.syncMember(newMember.guild.id, newMember, config);
+    } catch (err) {
+      console.error('[members] role sync:', err.message);
+    }
     if (!client) return;
     for (const event of await warService.listActiveEvents(newMember.guild.id)) if (event.messageId) scheduleRefresh(client, event._id);
     schedulePanelRefresh(client, newMember.guild.id);

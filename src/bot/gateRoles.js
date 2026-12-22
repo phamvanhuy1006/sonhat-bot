@@ -4,6 +4,7 @@ const { PermissionFlagsBits } = require('discord.js');
 const { normalizeName, classId } = require('../services/registrationService');
 const { plainClass } = require('../services/lineupStyle');
 const { missingPermissions } = require('./ui/panel');
+const warService = require('../services/warService');
 
 const KIND_LABEL = { member: 'Thành viên', class: 'phái', stranger: 'Người lạ', guest: 'Khách', branch: 'Bang nhánh' };
 const PROBLEM_TEXT = {
@@ -77,7 +78,8 @@ function roleProblem(guild, roleId, config = null, kind = null) {
     const unsafe = unsafeRole(guild, roleId, config);
     if (unsafe) return unsafe;
   }
-  if (config && (kind === 'stranger' || kind === 'guest' || kind === 'branch') && roleId === config.memberRoleId) return 'same_as_member';
+  if (config && kind === 'branch' && warService.warRoleIdsOf(config).includes(roleId)) return 'same_as_member';
+  if (config && (kind === 'stranger' || kind === 'guest') && warService.guildRoleIdsOf(config).includes(roleId)) return 'same_as_member';
   if (config && ((kind === 'guest' && roleId === config.strangerRoleId) || (kind === 'stranger' && roleId === config.guestRoleId))) return 'guest_same_as_stranger';
   const top = me.roles && me.roles.highest;
   if (top && role.position >= top.position) return 'hierarchy';
@@ -123,12 +125,23 @@ function gateHealth(config, guild) {
     lines.push({ ok: true, text: 'Bot có quyền Quản lý vai trò.' });
   }
 
-  if (!config.memberRoleId) {
-    lines.push({ ok: false, text: 'Chưa chọn **role thành viên** (ở màn /setup chính): không duyệt được ai.' });
+  const warRoles = warService.warRoleIdsOf(config);
+  const branchRoles = warService.branchRoleIdsOf(config);
+  if (!warRoles.length && !branchRoles.length) {
+    lines.push({ ok: false, text: 'Chưa chọn **role thành viên** (ở bảng điều khiển → 🎭 Role thành viên hoặc /setup): không duyệt được ai.' });
   } else {
-    const problem = me ? roleProblem(guild, config.memberRoleId, config, 'member') : null;
-    if (problem && problem !== 'no_manage_roles') lines.push({ ok: false, text: `Role **Thành viên** <@&${config.memberRoleId}>: ${PROBLEM_TEXT[problem]}.` });
-    else lines.push({ ok: true, text: `Role **Thành viên**: <@&${config.memberRoleId}>` });
+    const legacyWar = !(config.warRoleIds && config.warRoleIds.length) && Boolean(config.memberRoleId);
+    for (const roleId of warRoles) {
+      const label = `${legacyWar ? 'Thành viên' : 'Bang chiến'}`;
+      const problem = me ? roleProblem(guild, roleId, config, 'member') : null;
+      if (problem && problem !== 'no_manage_roles') lines.push({ ok: false, text: `Role **${label}** <@&${roleId}>: ${PROBLEM_TEXT[problem]}.` });
+      else lines.push({ ok: true, text: `Role **${label}**: <@&${roleId}>` });
+    }
+    for (const roleId of branchRoles) {
+      const problem = me ? roleProblem(guild, roleId, config, 'branch') : null;
+      if (problem && problem !== 'no_manage_roles') lines.push({ ok: false, text: `Role **Bang nhánh** <@&${roleId}>: ${PROBLEM_TEXT[problem]}.` });
+      else lines.push({ ok: true, text: `Role **Bang nhánh**: <@&${roleId}> (người xin chọn Bang nhánh nhận thêm role này)` });
+    }
   }
   if (me && me.permissions && me.permissions.has(PermissionFlagsBits.ManageRoles)) {
     for (const f of checkRoles(guild, classRoleEntries(guild, config), config)) lines.push({ ok: false, text: `Role phái **${plainClass(f.name)}** <@&${f.id}>: ${PROBLEM_TEXT[f.problem]}.` });
@@ -144,12 +157,6 @@ function gateHealth(config, guild) {
     const problem = me ? roleProblem(guild, config.guestRoleId, config, 'guest') : null;
     if (problem && problem !== 'no_manage_roles') lines.push({ ok: false, text: `Role **Khách** <@&${config.guestRoleId}>: ${PROBLEM_TEXT[problem]}.` });
     else lines.push({ ok: true, text: `Role **Khách**: <@&${config.guestRoleId}> (người bấm 🤝 Khách tự nhận, không cần duyệt)` });
-  }
-
-  if (config.gateBranchRoleId) {
-    const problem = me ? roleProblem(guild, config.gateBranchRoleId, config, 'branch') : null;
-    if (problem && problem !== 'no_manage_roles') lines.push({ ok: false, text: `Role **Bang nhánh** <@&${config.gateBranchRoleId}>: ${PROBLEM_TEXT[problem]}.` });
-    else lines.push({ ok: true, text: `Role **Bang nhánh**: <@&${config.gateBranchRoleId}> (người xin chọn Bang nhánh nhận thêm role này)` });
   }
 
   if (config.gateChannelId) {

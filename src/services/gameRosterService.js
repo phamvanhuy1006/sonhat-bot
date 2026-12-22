@@ -331,11 +331,13 @@ async function removeMappings(guildId, discordIds) {
 
 // The latest import with the Discord match applied (mappings included); null without an import. `roster` may be passed when
 // it is already loaded. -> { roster, mappings, match }
-// The guild's member role id, null when none is set. Errors propagate: a silent null would let a namesake be linked again.
+// The guild's member role ids (Bang chiến / Bang nhánh / scrim lists, legacy single roles included), [] when none is set.
+// Errors propagate: a silent null would let a namesake be linked again.
 async function memberRoleOf(guildId) {
   const { getConfigOrDefault } = require('./guildConfigService'); // lazy: guildConfigService loads more services
+  const warService = require('./warService');
   const config = await getConfigOrDefault(guildId);
-  return (config && config.memberRoleId) || null;
+  return config ? warService.trackedRoleIdsOf(config) : [];
 }
 
 async function matchGuild(guildId, infos, roster) {
@@ -343,15 +345,18 @@ async function matchGuild(guildId, infos, roster) {
   const doc = roster === undefined ? await api.latest(guildId) : roster;
   if (!doc) return null;
   const mappings = await api.loadMappings(guildId);
-  // only holders of the guild member role (config.memberRoleId) are matched by name: a namesake who is not in the guild (or whose
+  // only holders of a guild member role are matched by name: a namesake who is not in the guild (or whose
   // role was taken away after a wrong match) is linked only by hand. Infos without roleIds (or no role configured) match as before.
   const known = infos.filter((i) => Array.isArray(i.roleIds));
-  let roleId = known.length ? await api.memberRoleOf(guildId) : null; // no role data: nothing to filter, no config read
-  if (roleId && known.length && !known.some((i) => i.roleIds.includes(roleId))) {
-    console.warn(`[roster] member role ${roleId} is held by nobody (deleted / re-created?): name match ignores it`);
-    roleId = null; // a stale role id must not switch the name match off for everybody
+  const configured = known.length ? await api.memberRoleOf(guildId) : null; // no role data: nothing to filter, no config read
+  const roleIds = (Array.isArray(configured) ? configured : configured ? [configured] : []).filter(Boolean);
+  let roles = roleIds;
+  if (roles.length && known.length && !known.some((i) => roles.some((id) => i.roleIds.includes(id)))) {
+    console.warn(`[roster] member roles ${roles.join(', ')} are held by nobody (deleted / re-created?): name match ignores them`);
+    roles = []; // stale role ids must not switch the name match off for everybody
   }
-  const people = roleId ? infos.map((i) => (Array.isArray(i.roleIds) && !i.roleIds.includes(roleId) ? { ...i, auto: false } : i)) : infos;
+  const hasMemberRole = (i) => !Array.isArray(i.roleIds) || !roles.length || roles.some((id) => i.roleIds.includes(id));
+  const people = roles.length ? infos.map((i) => (hasMemberRole(i) ? i : { ...i, auto: false })) : infos;
   return { roster: doc, mappings, match: matchDiscord(doc.members, people, mappings) };
 }
 

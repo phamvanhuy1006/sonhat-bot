@@ -2128,6 +2128,21 @@ describe('🌿 bang nhánh (gateBranchRoleId)', () => {
     assert.match(assertV2Message(card, { forCreate: true }).text, /🌿 Vào \*\*bang nhánh\*\*/);
   });
 
+  it('a branch request still approves when only the branch role list is configured (no Bang chiến role to hand out)', async () => {
+    config.warRoleIds = [];
+    config.memberRoleId = null;
+    config.branchRoleIds = ['r-branch'];
+    config.gateBranchRoleId = null;
+    const w = branchWorld();
+    const { request, card } = await formSend(w, 'branch');
+    const { i } = press(w, card);
+    await gate.handle(i, ['gate', 'ok', String(request._id)]);
+    assert.equal(request.status, 'approved');
+    const added = w.rec.roleCalls.filter((c) => c[0] === 'add').pop();
+    assert.ok(added[2].includes('r-branch'));
+    assert.ok(!added[2].includes('r-member'));
+  });
+
   it('↩️ Thu hồi of a branch member removes the branch role too; a war member keeps it', async () => {
     withBranch();
     const w = branchWorld();
@@ -2206,11 +2221,11 @@ describe('/setup 🌿 role bang nhánh select', () => {
     const w = world();
     w.roles.set('r-branch', { id: 'r-branch', name: 'Chi Nhánh', position: 2, managed: false });
     const view = await pick(w, ['r-branch']);
-    assert.deepEqual(writes.pop(), { gateBranchRoleId: 'r-branch' });
+    assert.deepEqual(writes.pop(), { branchRoleIds: ['r-branch'], gateBranchRoleId: 'r-branch' });
     assert.match(view.content, /🌿 Bang nhánh: \*\*BẬT\*\*/);
     assert.deepEqual(jsonRows(view).map((r) => r.components.map((c) => c.custom_id)), [['setup:gatebranchrole'], ['setup:branchwarChan'], ['setup:gatewelcome', 'setup:gateview', 'setup:main']]);
     await pick(w, []);
-    assert.deepEqual(writes.pop(), { gateBranchRoleId: null });
+    assert.deepEqual(writes.pop(), { branchRoleIds: [], gateBranchRoleId: null });
     assert.equal(config.gateBranchRoleId, null);
   });
   it('refuses @everyone, a bot role and the member role; nothing is saved; the page survives a missing role', async () => {

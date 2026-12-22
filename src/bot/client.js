@@ -11,6 +11,7 @@ const { invalidateGameNames } = require('./gameNames');
 const { onGateMemberAdd, onGateMemberRemove } = require('./gateEvents');
 const leaverRegs = require('./leaverRegs');
 const roleRegs = require('./roleRegs');
+const memberSync = require('../services/memberSync');
 const { logEvent } = require('../eventLog');
 
 // Fills the member cache of a guild so live names resolve (the GuildMembers intent keeps it current afterwards).
@@ -43,6 +44,11 @@ async function warmAndRedraw(c, options = {}) {
       await roleRegs.pruneIneligible(null, guild); // lost a registration role while the bot was down
     } catch (err) {
       console.warn(`[bot] prune ineligible of ${guild.id}:`, err.message);
+    }
+    try {
+      await memberSync.syncGuild(guild); // discord_members follows the Bang chiến / Bang nhánh / scrim role lists
+    } catch (err) {
+      console.warn(`[bot] sync members of ${guild.id}:`, err.message);
     }
   }
   try {

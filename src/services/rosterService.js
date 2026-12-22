@@ -20,24 +20,24 @@ function memberInfo(member) {
   };
 }
 
-// The people the bot tracks: with the member role when one is configured, else everybody; never bots.
-// Holders of the "Kẻ lạ mặt" role are not guild members yet: the configured stranger role, else a role of that name.
+// The people the bot tracks: holders of any role in the Bang chiến / Bang nhánh / scrim lists (a member holding
+// several overlapping roles appears once because we iterate the member list, not the roles). With no role list
+// configured at all, everybody is tracked. Never bots or strangers.
 const STRANGER_NAME = 'ke la mat';
 const plainRole = (s) => String(s || '').normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/gi, 'd').toLowerCase().replace(/\s+/g, ' ').trim();
 const isStranger = (m, config = {}) => Boolean(config.strangerRoleId && (m.roleIds || []).includes(config.strangerRoleId)) || (m.roleNames || []).some((n) => plainRole(n) === STRANGER_NAME);
-// `filter` = an event (eligibility follows the per-guild rules) or legacy `roleIds` = roles allowed to register for the event
-// of this list (empty = no extra restriction): with several, any of them.
+// `filter` = an event (eligibility follows per-guild role lists) or legacy roleIds = roles allowed for this list
+// (empty = no extra restriction): with several, any of them.
 const tracked = (infos, config, filter = []) => {
   const event = filter && !Array.isArray(filter) ? filter : null;
   const roleIds = Array.isArray(filter) ? filter : [];
-  const branchEvent = event && warService.kindOf(event) === 'war' && warService.sideOf(event) === 'branch';
-  return infos.filter(
-    (m) =>
-      !m.bot &&
-      (branchEvent || !config.memberRoleId || m.roleIds.includes(config.memberRoleId)) &&
-      (event ? warService.memberEligible(config, m.roleIds, event) : !roleIds.length || roleIds.some((id) => m.roleIds.includes(id))) &&
-      !isStranger(m, config)
-  );
+  return infos.filter((m) => {
+    if (m.bot || isStranger(m, config)) return false;
+    if (event) return warService.memberEligible(config, m.roleIds, event);
+    if (roleIds.length) return roleIds.some((id) => m.roleIds.includes(id));
+    const trackedRoles = warService.trackedRoleIdsOf(config);
+    return !trackedRoles.length || trackedRoles.some((id) => m.roleIds.includes(id));
+  });
 };
 
 const classOf = (info, config) => classFromRoles(info.roleNames, config.classes || []);

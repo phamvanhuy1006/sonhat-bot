@@ -55,7 +55,7 @@ describe('branch war pure helpers', () => {
     assert.deepEqual(warService.eligibleRoleIdsOf(MAIN, 'war'), ['r-war']);
     assert.deepEqual(warService.eligibleRoleIdsOf(MAIN, mainWar), ['r-war']);
     assert.deepEqual(warService.eligibleRoleIdsOf(MAIN, branchWar), ['r-branch']);
-    assert.deepEqual(warService.eligibleRoleIdsOf(MAIN, 'scrim'), ['r-scrim', 'r-branch'], 'scrims are shared: branch role added');
+    assert.deepEqual(warService.eligibleRoleIdsOf(MAIN, 'scrim'), ['r-scrim'], 'scrims use the scrim list only');
     assert.deepEqual(warService.eligibleRoleIdsOf({ ...MAIN, scrimRoleIds: [] }, 'scrim'), [], 'open scrim stays open to all');
     assert.deepEqual(warService.eligibleRoleIdsOf({ ...MAIN, gateBranchRoleId: null, scrimRoleIds: ['r-scrim'] }, 'scrim'), ['r-scrim']);
     assert.deepEqual(warService.displayRoleIdsOf(MAIN, branchWar), ['r-branch']);
@@ -63,7 +63,7 @@ describe('branch war pure helpers', () => {
     assert.deepEqual(warService.displayRoleIdsOf({ ...MAIN, warRoleIds: [], memberRoleId: 'r-member' }, mainWar), ['r-member'], 'branch mode, no war roles: shows the member role');
   });
 
-  it('memberEligible: branch war = branch role only; main war excludes branch role; scrim shared', () => {
+  it('memberEligible: branch war = branch role only; main war excludes branch role; scrim uses its own list', () => {
     const roles = (...x) => x;
     assert.equal(warService.memberEligible(MAIN, roles('r-branch'), branchWar), true);
     assert.equal(warService.memberEligible(MAIN, roles('r-branch', 'r-member'), branchWar), true);
@@ -71,10 +71,11 @@ describe('branch war pure helpers', () => {
     assert.equal(warService.memberEligible({ ...MAIN, gateBranchRoleId: null }, roles('r-war'), branchWar), false, 'no branch role configured: nobody');
     assert.equal(warService.memberEligible(MAIN, roles('r-war', 'r-member'), mainWar), true);
     assert.equal(warService.memberEligible(MAIN, roles('r-war', 'r-member', 'r-branch'), mainWar), false, 'branch members cannot register the main war');
-    assert.equal(warService.memberEligible(MAIN, roles('r-war'), mainWar), false, 'branch mode requires the member role');
+    assert.equal(warService.memberEligible(MAIN, roles('r-war'), mainWar), true, 'any role in the Bang chiến list is enough');
     assert.equal(warService.memberEligible({ ...MAIN, gateBranchRoleId: null }, roles('r-war'), mainWar), true, 'branch mode off keeps old rules');
     assert.equal(warService.memberEligible(MAIN, roles('r-scrim'), scrim), true);
-    assert.equal(warService.memberEligible(MAIN, roles('r-branch'), scrim), true, 'branch role can register shared scrim');
+    assert.equal(warService.memberEligible(MAIN, roles('r-branch'), scrim), false, 'the branch role is not in the scrim list');
+    assert.equal(warService.memberEligible(MAIN, roles('r-scrim', 'r-branch'), scrim), true, 'overlapping roles count once');
     assert.equal(warService.memberEligible(MAIN, roles('r-other'), scrim), false);
     assert.equal(warService.memberEligible({ ...MAIN, scrimRoleIds: [] }, roles('r-other'), scrim), true, 'open scrim: everyone');
     assert.equal(warService.memberEligible(MAIN, new Set(['r-branch']), branchWar), true, 'Set roles');
@@ -269,11 +270,11 @@ describe('branch war open ping and per-user split', () => {
     const full = await warService.getEvent(event._id);
     assert.equal(await sendOpenPing(guildClient(people, sent), config, full), true);
     assert.equal(sent.length, 1);
-    assert.deepEqual(sent[0].allowedMentions, { users: [sid(1)] });
+    assert.deepEqual(sent[0].allowedMentions, { users: [sid(1), sid(3)] });
     assert.ok(sent[0].content.includes(`<@${sid(1)}>`));
     assert.ok(!sent[0].content.includes(`<@&`), 'individual tags, not a role mention');
     assert.ok(!sent[0].content.includes(`<@${sid(2)}>`), 'branch role member excluded');
-    assert.ok(!sent[0].content.includes(`<@${sid(3)}>`), 'missing member role excluded');
+    assert.ok(sent[0].content.includes(`<@${sid(3)}>`), 'any Bang chiến list role is enough');
     assert.ok(!sent[0].content.includes(`<@${sid(4)}>`), 'bot excluded');
     assert.equal(sent[0].channelId, 'c-chan');
   });
@@ -306,7 +307,7 @@ describe('branch war open ping and per-user split', () => {
     assert.ok(sent[0].content.includes('<@&r-branch>'));
   });
 
-  it('scrim open ping tags the shared roles (scrim + branch) once', async () => {
+  it('scrim open ping tags the scrim roles once', async () => {
     const config = { ...MAIN, guildId: G, schedule: { openPing: true }, scrimRoleIds: ['r-scrim'], gateBranchRoleId: 'r-branch', memberRoleId: 'r-member' };
     const event = await warService.createEvent({ guildId: G, title: 'Scrim T5', startAt: vn(2026, 12, 10, 20, 30), deadlineAt: vn(2026, 12, 10, 12, 0) });
     await warService.setMessage(event._id, 'c-scrim', 'ms');
@@ -315,6 +316,6 @@ describe('branch war open ping and per-user split', () => {
     assert.equal(await sendOpenPing(guildClient([], sent), config, full), true);
     assert.equal(sent.length, 1);
     assert.equal(sent[0].channelId, 'c-scrim');
-    assert.deepEqual(sent[0].allowedMentions, { roles: ['r-scrim', 'r-branch'] });
+    assert.deepEqual(sent[0].allowedMentions, { roles: ['r-scrim'] });
   });
 });

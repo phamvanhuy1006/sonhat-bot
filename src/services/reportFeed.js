@@ -7,6 +7,7 @@ const { makeCanon, UNKNOWN_CLASS } = require('./registrationService');
 const { nameKey, fold } = require('./gameRosterService');
 const { plainRoleName, normalizeRole } = require('./missions');
 const { isStranger } = require('./rosterService');
+const warService = require('./warService');
 const { toLocalParts, fromLocal, formatLocalDateTime } = require('../utils/time');
 // A cell that holds a formula is marked { f: '=…' }; services/reportHtml works the formulas out when it draws the report.
 function columnLetter(n) {
@@ -92,7 +93,7 @@ const matrixKey = (get) => {
 const eventKey = (get) => `${get('Sự kiện') || ''}|${get('Ngày') || ''}|${get('Discord ID') || get('Tên Discord') || ''}`;
 
 // Every tab of the sheet. `data`:
-//   config      guild config (classes, memberRoleId, strangerRoleId)
+//   config      guild config (classes, role lists, strangerRoleId)
 //   infos       the guild's Discord members (rosterService.memberInfo, the complete list)
 //   roster      characters of the latest import (still in the guild), [] without one
 //   rosterAt    when that roster was taken (the video date; days in the guild count back from it), or null
@@ -122,7 +123,8 @@ function buildSheet(data, { sep = ',' } = {}) {
   const counted = (id) => {
     const i = infoById.get(id);
     if (!i || i.bot || stranger(i)) return false;
-    if (config.memberRoleId && !(i.roleIds || []).includes(config.memberRoleId)) return false;
+    const trackedRoles = warService.trackedRoleIdsOf(config);
+    if (trackedRoles.length && !trackedRoles.some((rid) => (i.roleIds || []).includes(rid))) return false;
     return !departed.ids.has(id) && !departed.keys.has(nameKey(i.name));
   };
 

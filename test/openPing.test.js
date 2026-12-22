@@ -66,6 +66,20 @@ describe('openPing', () => {
     assert.equal(sent.length, 0);
     assert.equal((await warService.getEvent(event._id)).openPingedAt, null, 'nothing was claimed');
   });
+  it('a branch-only main war never falls back to tagging branch roles when members cannot be fetched', async () => {
+    const c = config({ memberRoleId: null, warRoleIds: [], branchRoleIds: ['r-branch'], schedule: { openPing: true } });
+    assert.equal(await sendOpenPing(client, c, event), false, 'the client cannot fetch members, so no per-user tags and no role ping');
+    assert.equal(sent.length, 0);
+    assert.equal((await warService.getEvent(event._id)).openPingedAt, null, 'nothing was claimed');
+  });
+  it('a scrim with no scrim role list falls back to the tracked member roles, not every role kind', async () => {
+    const made = await warService.createEvent({ guildId: G, kind: 'scrim', title: 'Scrim T5', startAt: vn(2026, 11, 12, 20, 0), deadlineAt: vn(2026, 11, 12, 18, 0) });
+    await warService.setMessage(made._id, 'chan1', 'msg2');
+    const scrim = await warService.getEvent(made._id);
+    const c = config({ memberRoleId: null, warRoleIds: ['r-a', 'r-b'], branchRoleIds: ['r-branch'], scrimRoleIds: [], schedule: { openPing: true } });
+    assert.equal(await sendOpenPing(client, c, scrim), true);
+    assert.deepEqual(sent[0].allowedMentions, { roles: ['r-a', 'r-b', 'r-branch'] });
+  });
   it('a failing send is isolated: no throw, false, and it is not retried (the war post is already out)', async () => {
     const failing = { channels: { fetch: async () => { throw new Error('Missing Access'); } } };
     assert.equal(await sendOpenPing(failing, config(), event), false);

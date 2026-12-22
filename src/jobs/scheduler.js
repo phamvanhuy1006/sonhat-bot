@@ -77,8 +77,8 @@ async function whereOn(events, key) {
   return kept;
 }
 
-// Member ids who have not registered and may register for this event: the member role (when set) AND the eligibility rules
-// of the event (war roles / branch role / scrim roles). null if members cannot be fetched.
+// Member ids who have not registered and may register for this event (holding any role in the event's role list).
+// null if members cannot be fetched.
 let fallbackErr = null; // why the last missingMemberIds returned null (for the sched.remind line)
 async function missingMemberIds(client, event, config) {
   fallbackErr = null;
@@ -87,12 +87,10 @@ async function missingMemberIds(client, event, config) {
     const { complete, members, error } = await ensureMembers(guild, { force: true });
     if (!complete) throw error;
     const registered = new Set((await listRegistrations(event._id)).map((r) => r.discordId));
-    const branchEvent = warService.kindOf(event) === 'war' && warService.sideOf(event) === 'branch';
     return members
       .filter((m) => {
         if (m.user.bot || registered.has(m.id)) return false;
         const roleIds = m.roles && m.roles.cache ? [...m.roles.cache.keys()] : [];
-        if (!branchEvent && config.memberRoleId && !roleIds.includes(config.memberRoleId)) return false;
         return warService.memberEligible(config, roleIds, event);
       })
       .map((m) => m.id);

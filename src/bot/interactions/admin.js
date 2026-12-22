@@ -15,6 +15,9 @@ const { noteState } = require('../gameNames');
 const { ensureMembers, MEMBERS_WARNING } = require('../memberCache');
 const { memberInfo, groupUnregistered, tracked } = require('../../services/rosterService');
 const { buildUnregView, buildUnregNotice, splitByGame, NO_ROLE } = require('../ui/unreg');
+const { buildRolesView } = require('../ui/panel');
+const memberSync = require('../../services/memberSync');
+const { isComplete } = require('../memberCache');
 const gameRoster = require('./gameRoster');
 const gameMap = require('./gameMap');
 const depart = require('./depart');
@@ -40,7 +43,7 @@ async function showCreateModal(interaction, config, kind = 'war') {
   const scrim = kind === 'scrim';
   const branch = kind === 'branch';
   if (scrim && !(config.schedule.scrim && config.schedule.scrim.enabled)) return interaction.reply(eph('⚠️ Scrim đang tắt. Bật ở ⚙️ Cài đặt trước.'));
-  if (branch && !config.gateBranchRoleId) return interaction.reply(eph('⚠️ Chưa chọn role bang nhánh. Dùng /setup → 🚪 Cổng vào → 🌿 Bang nhánh trước.'));
+  if (branch && !warService.isBranchMode(config)) return interaction.reply(eph('⚠️ Chưa chọn role bang nhánh. Dùng bảng điều khiển → 🎭 Role thành viên (hoặc /setup → 🚪 Cổng vào → 🌿 Bang nhánh) trước.'));
   if (branch && !config.branchWarChannelId) return interaction.reply(eph('⚠️ Chưa chọn kênh báo danh bang nhánh. Dùng /setup → 🚪 Cổng vào → 🌿 Bang nhánh trước.'));
   const schedule = scrim ? config.schedule.scrim : config.schedule;
   const { warStart, deadline } = scrim ? warService.computeScrimCycle(schedule, new Date()) : warService.computeCycle(schedule, new Date());
@@ -353,6 +356,66 @@ Chưa đăng ký:`;
   }
 }
 
+// ---------- 🎭 Role thành viên (dashboard): the three role lists that define the tracked members / who may play each kind ----------
+
+const ROLE_LIST_FIELDS = {
+  war: { field: 'warRoleIds', legacy: 'memberRoleId', label: 'Bang chiến' },
+  branch: { field: 'branchRoleIds', legacy: 'gateBranchRoleId', label: 'Bang nhánh' },
+  scrim: { field: 'scrimRoleIds', label: 'Scrim' },
+};
+
+async function rolesMemberCount(interaction, config) {
+  try {
+    if (!isComplete(interaction.guild)) return null;
+    return tracked([...interaction.guild.members.cache.values()].map(memberInfo), config).length;
+  } catch {
+    return null;
+  }
+}
+
+function syncNoteOf(sync) {
+  if (!sync) return '⚠️ Chưa đồng bộ được bảng thành viên (chưa tải đủ thành viên Discord hoặc lỗi DB).';
+  if (sync.skipped) return null;
+  return `🔄 Đã đồng bộ discord_members: thêm ${sync.added}, cập nhật ${sync.updated}, xoá ${sync.removed} — đang theo dõi ${sync.tracked} người.`;
+}
+
+// Redraws the panels that depend on the role lists (dashboard + open events).
+async function refreshAfterRoles(client, guildId) {
+  try {
+    for (const event of await warService.listActiveEvents(guildId)) if (event.messageId) scheduleRefresh(client, event._id, 0);
+    schedulePanelRefresh(client, guildId, 0);
+  } catch (err) {
+    console.error('[admin] refresh after roles:', err.message);
+  }
+}
+
+async function onRolesView(interaction, config, note = null) {
+  const memberCount = await rolesMemberCount(interaction, config);
+  return interaction.editReply(buildRolesView(config, { note, memberCount }));
+}
+
+async function onRoleList(interaction, config, key) {
+  const entry = ROLE_LIST_FIELDS[key];
+  if (!entry) return interaction.editReply(buildRolesView(config));
+  const roleIds = [...new Set(interaction.values || [])].filter(Boolean).slice(0, 10);
+  const patch = { [entry.field]: roleIds };
+  if (entry.legacy) patch[entry.legacy] = null; // an explicit list choice replaces the old single-role setting
+  config = await updateConfig(interaction.guildId, patch);
+  const sync = await memberSync.syncGuild(interaction.guild, config);
+  await refreshAfterRoles(interaction.client, interaction.guildId);
+  logEvent('admin', 'role_set', { ...ixCtx(interaction), list: key, count: roleIds.length, sync: sync && !sync.skipped ? { added: sync.added, updated: sync.updated, removed: sync.removed } : null });
+  const done = syncNoteOf(sync);
+  const note = `✅ Đã lưu danh sách **${entry.label}** (${roleIds.length} role).${done ? `\n${done}` : ''}`;
+  return onRolesView(interaction, config, note);
+}
+
+async function onRoleSync(interaction, config) {
+  const sync = await memberSync.syncGuild(interaction.guild, config);
+  await refreshAfterRoles(interaction.client, interaction.guildId);
+  logEvent('admin', 'role_sync', { ...ixCtx(interaction), sync: sync && !sync.skipped ? { added: sync.added, updated: sync.updated, removed: sync.removed, tracked: sync.tracked } : null });
+  return onRolesView(interaction, config, syncNoteOf(sync) || 'ℹ️ Chưa có danh sách role nào để đồng bộ.');
+}
+
 async function onSettingsSubmit(interaction, config) {
   const get = (id) => interaction.fields.getTextInputValue(id) || '';
   const { value, error } = parseSettings({
@@ -432,7 +495,7 @@ async function handle(interaction, parts) {
   const action = parts[1];
   const opensModal = action === 'create' || action === 'scrimModal' || action === 'branchModal' || action === 'settings' || action === 'offcfg' || action === 'gameup' || action === 'gameadd' || action === 'gameuid' || action === 'rimp';
   // Buttons inside the ephemeral unreg list edit it in place; everything else opens a new ephemeral reply.
-  const inPlace = action === 'grenpair' || action === 'grenold' || action === 'grennew' || action === 'grenok' || (action === 'gren' && parts[2] === 'r') || action === 'gmapsug' || action === 'gmapg' || action === 'gmapu' || action === 'gmapdel' || action === 'gmapp' || action === 'gmapm' || action === 'gmaps' || (action === 'gmap' && (parts[2] === 'r' || parts[2] === 'g')) || action === 'unregping' || action === 'unregok' || action === 'move' || action === 'depok' || action === 'offok' || (action === 'unreg' && parts[2] === 'r') || action === 'rimpok' || action === 'rimpno';
+  const inPlace = action === 'grenpair' || action === 'grenold' || action === 'grennew' || action === 'grenok' || (action === 'gren' && parts[2] === 'r') || action === 'gmapsug' || action === 'gmapg' || action === 'gmapu' || action === 'gmapdel' || action === 'gmapp' || action === 'gmapm' || action === 'gmaps' || (action === 'gmap' && (parts[2] === 'r' || parts[2] === 'g')) || action === 'unregping' || action === 'unregok' || action === 'move' || action === 'depok' || action === 'offok' || (action === 'unreg' && parts[2] === 'r') || action === 'rimpok' || action === 'rimpno' || action === 'rolelist' || action === 'rolesync';
   if (inPlace) await interaction.deferUpdate();
   else if (!opensModal) await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
@@ -453,6 +516,12 @@ async function handle(interaction, parts) {
   if (!config) config = await getConfigOrDefault(interaction.guildId);
 
   switch (action) {
+    case 'roles':
+      return onRolesView(interaction, config);
+    case 'rolelist':
+      return onRoleList(interaction, config, parts[2]);
+    case 'rolesync':
+      return onRoleSync(interaction, config);
     case 'create':
       return showCreateModal(interaction, config);
     case 'scrimModal':

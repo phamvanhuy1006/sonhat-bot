@@ -189,7 +189,7 @@ const intIn = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
 const ROLE_LIST_MAX = 10; // one role select holds 10 options
 function invalidPatch(patch) {
   const has = (k) => Object.prototype.hasOwnProperty.call(patch, k);
-  for (const k of ['warRoleIds', 'scrimRoleIds']) {
+  for (const k of ['warRoleIds', 'branchRoleIds', 'scrimRoleIds']) {
     if (has(k) && (!Array.isArray(patch[k]) || patch[k].length > ROLE_LIST_MAX || patch[k].some((id) => typeof id !== 'string' || !id))) return k;
   }
   if (has('groupCount') && !intIn(patch.groupCount, 1, MAX_GROUPS)) return 'groupCount';
@@ -252,8 +252,9 @@ function defaultConfig(guildId) {
     panelChannelId: null,
     panelMessageId: null,
     adminRoleIds: [],
-    memberRoleId: null,
-    warRoleIds: [], // roles allowed to register for a war (empty = everybody)
+    memberRoleId: null, // legacy single member role (warRoleIds falls back to it)
+    warRoleIds: [], // Bang chiến member role list (any role counts; empty = no restriction)
+    branchRoleIds: [], // Bang nhánh member role list (any role counts; empty = branch split off)
     scrimRoleIds: [], // roles allowed to register for a scrim (empty = everybody)
     classes: normalizeConfig({ classes: [...defaults.classes] }).classes,
     classEmojis: [],
@@ -278,7 +279,7 @@ function defaultConfig(guildId) {
     gateAdminChannelId: null,
     gateAutoApprove: true,
     guestRoleId: null,
-    gateBranchRoleId: null, // the extra role of a member approved into the branch guild (null = no branch choice)
+    gateBranchRoleId: null, // legacy single branch role (branchRoleIds falls back to it)
     pendingRoleId: null,
     strangerRoleId: null,
     gateGuildName: null,

@@ -53,7 +53,7 @@ beforeEach(() => {
   writes = [];
   sent = [];
   tkMembers = [];
-  config = { ...guildConfigService.defaultConfig(GUILD), announceChannelId: 'chan', memberRoleId: 'role-1', groupCount: 1 };
+  config = { ...guildConfigService.defaultConfig(GUILD), announceChannelId: 'chan', memberRoleId: null, groupCount: 1 };
   regs = makeRegs(6);
   stored = {
     _id: EID,

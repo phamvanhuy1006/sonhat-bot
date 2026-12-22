@@ -3,6 +3,7 @@
 // bot was down; the startup pass only trusts a complete member cache (a half-loaded cache would drop people still here).
 const warService = require('../services/warService');
 const regService = require('../services/registrationService');
+const memberSync = require('../services/memberSync');
 const { ensureMembers } = require('./memberCache');
 const { scheduleRefresh, schedulePanelRefresh } = require('./refresher');
 const { logEvent } = require('../eventLog');
@@ -32,6 +33,11 @@ async function onMemberLeave(member) {
   try {
     if (!member || !member.guild || (member.user && member.user.bot)) return;
     await dropFromActiveWars(member.client || member.guild.client, member.guild.id, (regs) => (regs.some((r) => r.discordId === member.id) ? [member.id] : []), 'left');
+    try {
+      await memberSync.removeMember(member.guild.id, member.id);
+    } catch (err) {
+      console.error('[members] leave sync:', err.message);
+    }
   } catch (err) {
     console.error('[war] leaver unreg:', err.message);
   }

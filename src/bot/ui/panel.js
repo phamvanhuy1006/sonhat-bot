@@ -9,7 +9,8 @@ const {
   ContainerBuilder,
   PermissionFlagsBits,
 } = require('discord.js');
-const { STATUS_LABELS } = require('../../services/warService');
+const warService = require('../../services/warService');
+const { STATUS_LABELS } = warService;
 const { discordTs } = require('../../utils/time');
 const { truncate, textDisplay, separator, v2Payload } = require('./common');
 const { missingLine } = require('../eventStats');
@@ -63,7 +64,7 @@ function buildPanel({ cards, event = null, stats = null, game = null, roleEmpty 
   // `cards` is the current shape; a lone { event, stats } is the single-event shape (and the no-event case), kept so callers
   // and older tests keep working. Without either, both blocks are drawn empty.
   const list = cards ? [...cards] : event || stats ? [{ kind: 'war', event, stats }] : [{ kind: 'scrim', event: null, stats: null }, { kind: 'war', event: null, stats: null }];
-  if (!cards && config && config.gateBranchRoleId && config.branchWarChannelId && !list.some((c) => c.kind === 'war-branch')) {
+  if (!cards && config && warService.isBranchMode(config) && config.branchWarChannelId && !list.some((c) => c.kind === 'war-branch')) {
     list.push({ kind: 'war-branch', event: null, stats: null });
   }
   const blocks = list.map((c) => ({ ...eventBlock(c, c.kind), kind: c.kind }));
@@ -93,6 +94,16 @@ function buildPanel({ cards, event = null, stats = null, game = null, roleEmpty 
     );
   });
   const member = ['👥 **Thành viên**'];
+  if (config) {
+    const roleList = (label, ids) => `${label}: ${ids.length ? ids.map((id) => `<@&${id}>`).join(' ') : '_chưa chọn_'}`;
+    member.push(
+      [
+        roleList('⚔️ Bang chiến', warService.warRoleIdsOf(config)),
+        roleList('🌿 Bang nhánh', warService.branchRoleIdsOf(config)),
+        roleList('🟣 Scrim', warService.scrimRoleIdsOf(config)),
+      ].join(' · ')
+    );
+  }
   if (roleEmpty) member.push('⚠️ Role thành viên chưa có ai');
   if (game) member.push(`🎮 Game: ${game.count} người · cập nhật ${discordTs(new Date(game.at), 'R')}`);
   member.push(...headcountLines(headcount, rosterTarget));
@@ -111,9 +122,45 @@ function buildPanel({ cards, event = null, stats = null, game = null, roleEmpty 
         button('adm:report', '📊 Báo cáo')
       )
     )
-    .addActionRowComponents(new ActionRowBuilder().addComponents(button('adm:settings', '⚙️ Cài đặt'), button('adm:offcfg', '🎚️ Ngưỡng')))
+    .addActionRowComponents(
+      new ActionRowBuilder().addComponents(button('adm:roles', '🎭 Role thành viên'), button('adm:settings', '⚙️ Cài đặt'), button('adm:offcfg', '🎚️ Ngưỡng'))
+    )
     .addTextDisplayComponents(textDisplay('-# Chỉ quản lý dùng được các nút này.'));
   return v2Payload([container]);
+}
+
+// The 🎭 Role thành viên picker (admin dashboard -> adm:roles): the three role lists that decide who is a member and who
+// may play each kind. Any role in a list counts, and a person holding several roles is still counted once.
+function buildRolesView(config, { note = null, memberCount = null } = {}) {
+  const roleSelect = (customId, placeholder, ids) => {
+    const menu = new RoleSelectMenuBuilder().setCustomId(customId).setPlaceholder(placeholder).setMinValues(0).setMaxValues(10);
+    if (ids.length) menu.setDefaultRoles(ids.slice(0, 10));
+    return menu;
+  };
+  const warRoles = warService.warRoleIdsOf(config);
+  const branchRoles = warService.branchRoleIdsOf(config);
+  const scrimRoles = warService.scrimRoleIdsOf(config);
+  const roleLine = (label, ids) => `${ids.length ? '✅' : '⚪'} ${label}: ${ids.length ? ids.map((id) => `<@&${id}>`).join(' ') : '_chưa chọn_'}`;
+  const count = Number.isInteger(memberCount) ? `\n👥 Thành viên theo dõi: **${memberCount}** người (giữ nhiều role vẫn tính một lần).` : '';
+  const lines = [
+    '**🎭 Role thành viên**',
+    'Chọn nhiều role cho mỗi danh sách. Người giữ bất kỳ role nào trong danh sách được tính là thành viên.',
+    roleLine('⚔️ Bang chiến', warRoles),
+    roleLine('🌿 Bang nhánh', branchRoles),
+    roleLine('🟣 Scrim', scrimRoles),
+    `Chọn xong là lưu ngay; bảng discord_members tự đồng bộ theo danh sách.${count}`,
+  ];
+  if (note) lines.push('', note);
+  return {
+    content: truncate(lines.join('\n'), 2000),
+    allowedMentions: { parse: [] },
+    components: [
+      new ActionRowBuilder().addComponents(roleSelect('adm:rolelist:war', 'Bang chiến: các role được tính là thành viên (nhiều role được; trống = mọi người)', warRoles)),
+      new ActionRowBuilder().addComponents(roleSelect('adm:rolelist:branch', 'Bang nhánh: các role được tính là thành viên (nhiều role được)', branchRoles)),
+      new ActionRowBuilder().addComponents(roleSelect('adm:rolelist:scrim', 'Scrim: các role được tham gia scrim (nhiều role được)', scrimRoles)),
+      new ActionRowBuilder().addComponents(button('adm:rolesync', '🔄 Đồng bộ thành viên')),
+    ],
+  };
 }
 
 // Permissions the bot needs in the announce / admin channel, with their Vietnamese names.
@@ -244,6 +291,8 @@ function buildGateSetupView(config, note, ctx = {}) {
   if (config.strangerRoleId) stranger.setDefaultRoles(config.strangerRoleId);
   const guest = new RoleSelectMenuBuilder().setCustomId('setup:gateguestrole').setPlaceholder('Role khách (người bấm 🤝 Vào làm khách tự nhận). Để trống = không có nút').setMinValues(0).setMaxValues(1);
   if (config.guestRoleId) guest.setDefaultRoles(config.guestRoleId);
+  const branchRoles = warService.branchRoleIdsOf(config);
+  const branchText = branchRoles.map((id) => `<@&${id}>`).join(' ');
   const lines = [
     '**🚪 Cổng vào người mới**',
     '• Người mới chỉ thấy kênh cổng vào. Quyền kênh bạn tự chỉnh, bot không đụng.',
@@ -251,8 +300,8 @@ function buildGateSetupView(config, note, ctx = {}) {
     '• Tên có trong danh sách game: bot tự duyệt, cấp role thành viên + role phái. Quản lý nhận thẻ có nút ↩️ Thu hồi.',
     '• Tên tự gõ: chờ quản lý duyệt.',
     config.guestRoleId ? `🤝 Vào làm khách: **BẬT** (ai bấm cũng tự nhận role <@&${config.guestRoleId}>, không cần duyệt). Bấm 📌 để bảng cổng vào hiện nút.` : '🤝 Vào làm khách: **TẮT** (chọn role khách bên dưới để bật)',
-    config.gateBranchRoleId
-      ? `🌿 Bang nhánh: **BẬT** (form xin vào có thêm lựa chọn Bang chiến / Bang nhánh; người vào bang nhánh nhận role thành viên + <@&${config.gateBranchRoleId}>)`
+    branchRoles.length
+      ? `🌿 Bang nhánh: **BẬT** (form xin vào có thêm lựa chọn Bang chiến / Bang nhánh; người vào bang nhánh nhận ${branchText})`
       : '🌿 Bang nhánh: **TẮT** (chọn role bang nhánh bên dưới để form xin vào có thêm lựa chọn Bang chiến / Bang nhánh)',
     config.gateAutoApprove !== false ? '🤖 Tự duyệt: **BẬT** (tên có trong danh sách game vào ngay)' : '✋ Tự duyệt: **TẮT** (mọi yêu cầu chờ quản lý duyệt)',
     isOn(config, 'gate') ? '🟢 Cổng đang **BẬT**' : '⚪ Cổng đang **TẮT** (bảng vẫn dùng được khi đã đăng, nhưng nút báo cổng đang tắt; bật lại ở 🧩 Tính năng)',
@@ -286,8 +335,9 @@ function buildGateSetupView(config, note, ctx = {}) {
 
 // The second 🚪 page (ctx.view === 'gate2'): the branch role, the branch war channel and ✏️ Lời chào — the gate page's five rows are full.
 function buildGatePage2View(config, note, ctx = {}) {
-  const branch = new RoleSelectMenuBuilder().setCustomId('setup:gatebranchrole').setPlaceholder('Role bang nhánh (người xin chọn Bang nhánh nhận thêm role này). Để trống = form chỉ có bang chiến').setMinValues(0).setMaxValues(1);
-  if (config.gateBranchRoleId) branch.setDefaultRoles(config.gateBranchRoleId);
+  const branchRoles = warService.branchRoleIdsOf(config);
+  const branch = new RoleSelectMenuBuilder().setCustomId('setup:gatebranchrole').setPlaceholder('Role bang nhánh (nhiều role được; để trống = form chỉ có bang chiến)').setMinValues(0).setMaxValues(10);
+  if (branchRoles.length) branch.setDefaultRoles(branchRoles.slice(0, 10));
   const branchChan = new ChannelSelectMenuBuilder()
     .setCustomId('setup:branchwarChan')
     .setPlaceholder('Kênh báo danh war bang nhánh (để trống = kênh thông báo)')
@@ -295,14 +345,15 @@ function buildGatePage2View(config, note, ctx = {}) {
     .setMinValues(0)
     .setMaxValues(1);
   if (config.branchWarChannelId) branchChan.setDefaultChannels(config.branchWarChannelId);
+  const branchText = branchRoles.map((id) => `<@&${id}>`).join(' ');
   const lines = [
     '**🚪 Cổng vào · Bang nhánh**',
     'Người xin chọn **Bang chiến** hoặc **Bang nhánh**; quản lý vẫn đổi được khi duyệt.',
-    config.gateBranchRoleId
-      ? `🌿 Bang nhánh: **BẬT** — người vào bang nhánh nhận role thành viên + <@&${config.gateBranchRoleId}>.`
+    branchRoles.length
+      ? `🌿 Bang nhánh: **BẬT** — người vào bang nhánh nhận ${branchText}.`
       : '🌿 Bang nhánh: **TẮT** — chọn role bên dưới để form xin vào có thêm lựa chọn Bang nhánh.',
     config.branchWarChannelId ? channelLine('Kênh báo danh bang nhánh', config.branchWarChannelId, ctx.guild) : '🌿 Kênh báo danh bang nhánh: _dùng kênh thông báo_ (bấm menu để tách kênh riêng)',
-    config.gateBranchRoleId && !config.branchWarChannelId ? '⚠️ Chưa tách kênh báo danh bang nhánh: war bang nhánh sẽ đăng chung kênh thông báo.' : null,
+    branchRoles.length && !config.branchWarChannelId ? '⚠️ Chưa tách kênh báo danh bang nhánh: war bang nhánh sẽ đăng chung kênh thông báo.' : null,
     `✏️ Lời chào: thành viên ${config.gateWelcomeMember ? 'tuỳ chỉnh' : 'mặc định'}${config.gateGuildName ? `, tên bang "${truncate(config.gateGuildName, 40)}"` : ''}`,
   ].filter(Boolean);
   if (note) lines.push('', note);
@@ -441,24 +492,41 @@ function buildSetupView(config, note, ctx = {}) {
 
   const member = new RoleSelectMenuBuilder()
     .setCustomId('setup:member')
-    .setPlaceholder('Role thành viên (để nhắc đăng ký)')
+    .setPlaceholder('Bang chiến: các role được tính là thành viên (nhiều role được; trống = mọi người)')
     .setMinValues(0)
-    .setMaxValues(1);
-  if (config.memberRoleId) member.setDefaultRoles(config.memberRoleId);
+    .setMaxValues(10);
+  const warRoles = warService.warRoleIdsOf(config);
+  const branchRoles = warService.branchRoleIdsOf(config);
+  const scrimRoles = warService.scrimRoleIdsOf(config);
+  if (warRoles.length) member.setDefaultRoles(warRoles.slice(0, 10));
 
   const botRoles = (ctx.botRoleIds || []).filter((id) => config.adminRoleIds.includes(id));
   const memberCount = Number.isInteger(ctx.memberCount) ? ` (${ctx.memberCount} người)` : '';
+  const hasRoleLists = Boolean((config.warRoleIds && config.warRoleIds.length) || (config.branchRoleIds && config.branchRoleIds.length) || (config.scrimRoleIds && config.scrimRoleIds.length));
+  const roleSummary = (label, ids) => `${ids.length ? '✅' : '⚪'} ${label}: ${ids.length ? ids.map((id) => `<@&${id}>`).join(' ') : '_chưa chọn_'}`;
+  const memberLines = hasRoleLists
+    ? [
+        '👥 **Thành viên** — giữ bất kỳ role nào trong các danh sách dưới đây là thành viên (nhiều role vẫn tính một lần):',
+        roleSummary('⚔️ Bang chiến', warRoles),
+        roleSummary('🌿 Bang nhánh', branchRoles),
+        roleSummary('🟣 Scrim', scrimRoles),
+        ...(ctx.memberCount === 0 ? ['⚠️ Role thành viên chưa có ai'] : Number.isInteger(ctx.memberCount) ? [`👥 Đang theo dõi: ${ctx.memberCount} người`] : []),
+      ]
+    : [
+        config.memberRoleId
+          ? ctx.memberCount === 0
+            ? `⚠️ Role thành viên chưa có ai: <@&${config.memberRoleId}> (0 người)`
+            : `✅ Role thành viên: <@&${config.memberRoleId}>${memberCount}`
+          : '⚠️ Role thành viên: _chưa chọn_ (không đếm / nhắc được người chưa đăng ký)',
+      ];
   const lines = [
     '**Cài đặt bot bang hội**',
     channelLine('Kênh thông báo', config.announceChannelId, ctx.guild),
     channelLine('Kênh admin', config.adminChannelId, ctx.guild),
     `✅ Role quản lý: ${config.adminRoleIds.length ? config.adminRoleIds.map((id) => `<@&${id}>`).join(' ') : '_chỉ người có quyền Quản lý máy chủ_'}`,
     ...(botRoles.length ? [`⚠️ Role quản lý là role của bot: ${botRoles.map((id) => `<@&${id}>`).join(' ')}. Hãy chọn role gán cho người.`] : []),
-    config.memberRoleId
-      ? ctx.memberCount === 0
-        ? `⚠️ Role thành viên chưa có ai: <@&${config.memberRoleId}> (0 người)`
-        : `✅ Role thành viên: <@&${config.memberRoleId}>${memberCount}`
-      : '⚠️ Role thành viên: _chưa chọn_ (không đếm / nhắc được người chưa đăng ký)',
+    ...memberLines,
+    'Chọn đủ 3 danh sách role (Bang chiến / Bang nhánh / Scrim) ở bảng điều khiển → 🎭 Role thành viên.',
   ];
   lines.push(`Tính năng đang bật: ${enabledLine(config)}`);
   if (ctx.moveEvent) lines.push('', `📌 Bài **${ctx.moveEvent.title}** đang ở <#${ctx.moveEvent.channelId}>, khác kênh thông báo hiện tại.`);
@@ -481,4 +549,4 @@ function buildSetupView(config, note, ctx = {}) {
   };
 }
 
-module.exports = { buildPanel, buildSetupView, missingPermissions };
+module.exports = { buildPanel, buildRolesView, buildSetupView, missingPermissions };

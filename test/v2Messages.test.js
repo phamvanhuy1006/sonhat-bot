@@ -154,7 +154,8 @@ describe('war message: every send / edit is a V2 payload without mentions', () =
     assert.equal(messageId, 'war-msg');
     const v2 = assertV2Message(payload);
     assert.ok(v2.customIds.has(`war:st:${EID}:join`));
-    assert.ok(!v2.customIds.has(`war:st:${EID}:reserve`));
+    const reserveBtn = v2.buttons.find((b) => b.custom_id === `war:st:${EID}:reserve`);
+    assert.ok(reserveBtn && reserveBtn.disabled, 'Dự bị is shown, disabled while the join list is not full');
   });
   it('postWarMessage sends a V2 create payload (no content / embeds keys)', async () => {
     warService.claimPost = async () => true;

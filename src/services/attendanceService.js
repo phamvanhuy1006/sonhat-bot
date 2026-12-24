@@ -173,13 +173,13 @@ function compare(_event, regs, attendance, { names = new Map(), displayNames = n
   const unconfirmed = [];
   const walkIn = [];
   for (const r of regs || []) {
-    if (r.status === 'absent') continue;
+    if (r.status !== 'join') continue; // absent and reserve people are not expected in the team
     const target = present.has(r.discordId) ? came : unknown.length && !names.get(r.discordId) ? unconfirmed : noShow;
     target.push(item(r.discordId, r, present.get(r.discordId)));
   }
   for (const [id, e] of present) {
     const reg = regById.get(id);
-    if (!reg || reg.status === 'absent') walkIn.push({ ...item(id, reg, e), saidAbsent: Boolean(reg) });
+    if (!reg || reg.status !== 'join') walkIn.push({ ...item(id, reg, e), saidAbsent: Boolean(reg && reg.status === 'absent') });
   }
   return { came, noShow, unconfirmed, walkIn, unknown };
 }

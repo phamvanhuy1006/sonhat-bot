@@ -174,6 +174,83 @@ describe('syncGuild (startup / config change)', () => {
   });
 });
 
+describe('class sync from Discord roles (Discord is the source of truth)', () => {
+  const CLASSES = ['Thiết Y', 'Tố Vấn', 'Huyết Hà'];
+  const CONFIG_C = { ...CONFIG, classes: CLASSES };
+  const classMember = (n, trackedRoles, classRoles = [], { name = `Tên ${n}` } = {}) => {
+    const m = member(n, trackedRoles, { name });
+    for (const c of classRoles) m.roles.cache.set(`rc-${c}`, { id: `rc-${c}`, name: c });
+    return m;
+  };
+  const classOf = async (guildId = G) =>
+    db.q('select discord_id as "discordId", display_name as "displayName", class_name as "className" from discord_members where guild_id = $1 order by discord_id', [guildId]);
+
+  it('a new member gets the class of their single Discord class role (name and class from Discord)', async () => {
+    const out = await memberSync.syncInfos(
+      G,
+      [info(classMember(1, ['r-war-a'], ['Thiết Y'], { name: 'Discord Name' })), info(classMember(2, ['r-war-a'], ['Tố Vấn', 'Thiết Y'])), info(classMember(3, ['r-war-a']))],
+      CONFIG_C
+    );
+    assert.deepEqual(out, { added: 3, updated: 0, removed: 0, tracked: 3 });
+    assert.deepEqual(await classOf(), [
+      { discordId: sid(1), displayName: 'Discord Name', className: 'Thiết Y' },
+      { discordId: sid(2), displayName: 'Tên 2', className: null }, // two class roles: ambiguous, no class
+      { discordId: sid(3), displayName: 'Tên 3', className: null },
+    ]);
+  });
+
+  it('a class role change updates the member and the active wars of the guild, but not done wars', async () => {
+    await cfgService.updateConfig(G, { ...CONFIG_C });
+    await memberSync.syncInfos(G, [info(classMember(1, ['r-war-a'], ['Thiết Y']))], CONFIG_C);
+    const open = await warService.createEvent({ guildId: G, title: 'Đang mở', startAt: START, deadlineAt: START });
+    const done = await warService.createEvent({ guildId: G, title: 'Đã xong', startAt: new Date(START.getTime() + 86400000), deadlineAt: new Date(START.getTime() + 86400000) });
+    await warService.publishEvent(done._id);
+    await warService.markDone(done._id);
+    const reg = (e, status) => regService.upsertRegistration({ eventId: e._id, guildId: G, discordId: sid(1), displayName: 'Tên 1', status, className: 'Thiết Y' });
+    await reg(open, 'join');
+    await regService.upsertRegistration({ eventId: open._id, guildId: G, discordId: sid(2), displayName: 'Tên 2', status: 'join', className: 'Thiết Y' });
+    await reg(done, 'join');
+
+    // member 1 changes class role from Thiết Y to Tố Vấn
+    await memberSync.syncInfos(G, [info(classMember(1, ['r-war-a'], ['Tố Vấn']))], CONFIG_C);
+
+    const rows = await classOf();
+    assert.equal(rows[0].className, 'Tố Vấn');
+    const openRegs = await regService.listRegistrations(open._id);
+    assert.equal(openRegs.find((r) => r.discordId === sid(1)).className, 'Tố Vấn');
+    assert.equal(openRegs.find((r) => r.discordId === sid(2)).className, 'Thiết Y', 'other members keep their class');
+    const doneRegs = await regService.listRegistrations(done._id);
+    assert.equal(doneRegs.find((r) => r.discordId === sid(1)).className, 'Thiết Y', 'done wars keep history');
+  });
+
+  it('an absent registration keeps its snapshot when the class role changes', async () => {
+    await memberSync.syncInfos(G, [info(classMember(1, ['r-war-a'], ['Thiết Y']))], CONFIG_C);
+    const e = await warService.createEvent({ guildId: G, title: 'Bang chiến', startAt: START, deadlineAt: START });
+    await regService.upsertRegistration({ eventId: e._id, guildId: G, discordId: sid(1), displayName: 'Tên 1', status: 'absent', className: 'Thiết Y' });
+    await memberSync.syncMember(G, classMember(1, ['r-war-a'], ['Tố Vấn']), CONFIG_C);
+    assert.equal((await classOf())[0].className, 'Tố Vấn');
+    assert.equal((await regService.getRegistration(e._id, sid(1))).className, 'Thiết Y');
+  });
+
+  it('without a class role the stored class is kept (not cleared)', async () => {
+    await memberSync.syncInfos(G, [info(classMember(1, ['r-war-a'], ['Thiết Y']))], CONFIG_C);
+    const out = await memberSync.syncInfos(G, [info(classMember(1, ['r-war-a'], []))], CONFIG_C);
+    assert.deepEqual(out, { added: 0, updated: 0, removed: 0, tracked: 1 });
+    assert.equal((await classOf())[0].className, 'Thiết Y');
+  });
+
+  it('syncMember propagates a class change to the member\'s open war registrations', async () => {
+    const e = await warService.createEvent({ guildId: G, title: 'Bang chiến', startAt: START, deadlineAt: START });
+    await memberSync.syncMember(G, classMember(1, ['r-war-a'], ['Thiết Y']), CONFIG_C);
+    await regService.upsertRegistration({ eventId: e._id, guildId: G, discordId: sid(1), displayName: 'Tên 1', status: 'reserve', className: 'Thiết Y' });
+
+    await memberSync.syncMember(G, classMember(1, ['r-war-a'], ['Huyết Hà']), CONFIG_C);
+
+    assert.equal((await classOf())[0].className, 'Huyết Hà');
+    assert.equal((await regService.getRegistration(e._id, sid(1))).className, 'Huyết Hà');
+  });
+});
+
 describe('role change and leave hooks', () => {
   it('a role change adds a tracked member and removes one who lost every listed role', async () => {
     await cfgService.updateConfig(G, { warRoleIds: ['r-war-a'] });

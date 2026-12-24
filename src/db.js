@@ -175,6 +175,14 @@ function makeDb() {
     "update war_events set side = 'branch' where side = 'main' and title like 'Bang nhánh %'",
     'alter table war_events drop constraint if exists war_events_guild_id_start_at_key',
     'create unique index if not exists war_events_guild_kind_side_start on war_events (guild_id, kind, side, start_at)',
+    // Registrations may hold a reserve list: the first <capacity> people join, the rest wait as 'reserve'.
+    `do $$ begin
+       if not exists (select 1 from pg_constraint where conname = 'registrations_status_check' and conrelid = 'registrations'::regclass
+                        and pg_get_constraintdef(oid) like '%reserve%') then
+         alter table registrations drop constraint if exists registrations_status_check;
+         alter table registrations add constraint registrations_status_check check (status in ('join', 'absent', 'reserve'));
+       end if;
+     end $$`,
   ];
 
   async function ensureSchema() {

@@ -17,6 +17,7 @@ const offNotice = require('../bot/offNotice');
 const { buildMinNotice } = require('../bot/ui/eventCard');
 const { v2Create } = require('../bot/ui/common');
 const { logEvent } = require('../eventLog');
+const memberSync = require('../services/memberSync');
 
 const POST_BACKOFF_MS = 30 * 60 * 1000;
 const ORPHAN_GRACE_MS = 2 * 60 * 1000; // an event younger than this may still be mid-post (another process)
@@ -24,6 +25,7 @@ const postBackoff = new Map(); // guildId -> time until which auto-create is ski
 
 let running = false;
 let task = null;
+let syncTask = null;
 
 async function each(label, items, fn) {
   for (const item of items) {
@@ -349,16 +351,37 @@ async function tick(client, now = new Date()) {
   }
 }
 
+// Daily (12:00 Asia/Ho_Chi_Minh): Discord is the source of truth for the member names and classes, so every guild's
+// discord_members rows (and the class snapshots of its wars that are not done yet) are synced from the member list.
+async function syncMembers(client) {
+  const guilds = client && client.guilds && client.guilds.cache ? [...client.guilds.cache.values()] : [];
+  const out = [];
+  for (const guild of guilds) {
+    try {
+      const result = await memberSync.syncGuild(guild);
+      if (result) logEvent('members', 'daily_sync', { guild: guild.id, ...result });
+      out.push({ guildId: guild.id, result });
+    } catch (err) {
+      console.error(`[scheduler] member sync ${guild.id}:`, err.message);
+      logEvent('members', 'daily_sync_error', { guild: guild.id, err });
+    }
+  }
+  return out;
+}
+
 function start(client) {
   if (task) return;
   tick(client);
   task = cron.schedule('* * * * *', () => tick(client), { timezone: 'Asia/Ho_Chi_Minh', noOverlap: true });
+  syncTask = cron.schedule('0 12 * * *', () => syncMembers(client), { timezone: 'Asia/Ho_Chi_Minh', noOverlap: true });
 }
 
 function stop() {
   if (task) task.stop();
   task = null;
+  if (syncTask) syncTask.stop();
+  syncTask = null;
   postBackoff.clear();
 }
 
-module.exports = { tick, start, stop, eventsStep };
+module.exports = { tick, start, stop, eventsStep, syncMembers };

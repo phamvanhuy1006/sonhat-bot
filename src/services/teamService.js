@@ -13,4 +13,10 @@ function layoutOf(config) {
 
 const partyCount = (layout) => layout.groupCount * layout.partiesPerGroup;
 
-module.exports = { layoutOf, partyCount };
+// How many people may join one event (the rest wait on the reserve list).
+const capacityOf = (config) => {
+  const layout = layoutOf(config);
+  return partyCount(layout) * layout.partySize;
+};
+
+module.exports = { layoutOf, partyCount, capacityOf };

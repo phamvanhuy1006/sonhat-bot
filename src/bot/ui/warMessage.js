@@ -48,8 +48,10 @@ function buildWarMessage(event, regs, config, styles, { unregistered = null } = 
   const section = (content, accessory) => new SectionBuilder().addTextDisplayComponents(textDisplay(content)).setButtonAccessory(accessory);
 
   // an all-empty bar reads like a rendering fault: before the first ✅ the line says so in words
+  const full = stats.capacity > 0 && stats.join >= stats.capacity;
   const joinLine = `✅ **${stats.join}**/${stats.capacity} đi${stats.join ? `  ${progressBar(stats.join, stats.capacity)}` : ' · chưa ai đăng ký'}`;
   const absentLine = `❌ ${stats.absent} vắng${stats.unregistered === null ? '' : ` · ⏳ ${stats.unregistered} chưa đăng ký`}`;
+  const reserveLine = `🪑 ${stats.reserve} dự bị${open && !full ? ` · mở khi đủ ${stats.capacity} người` : ''}`;
   const codes = classCodes(cfg.classes || defaults.classes); // two classes with the same initials get different codes
   // most players first (stable: equal counts keep the configured class order). The "⚠️ Thiếu … PT" lines are for the managers'
   // panel only, not this public card.
@@ -64,8 +66,9 @@ function buildWarMessage(event, regs, config, styles, { unregistered = null } = 
     )
     .addSeparatorComponents(separator())
     .addSectionComponents(
-      section(joinLine, button(`war:st:${eid}:join`, '✅ Tham gia', ButtonStyle.Success, !open)),
-      section(absentLine, button(`war:st:${eid}:absent`, '❌ Vắng', ButtonStyle.Danger, !open))
+      section(joinLine, button(`war:st:${eid}:join`, '✅ Tham gia', ButtonStyle.Success, !open || full)),
+      section(absentLine, button(`war:st:${eid}:absent`, '❌ Vắng', ButtonStyle.Danger, !open)),
+      section(reserveLine, button(`war:st:${eid}:reserve`, '🪑 Dự bị', ButtonStyle.Secondary, !open || !full))
     )
     .addSeparatorComponents(separator())
     .addTextDisplayComponents(textDisplay(info))
@@ -84,7 +87,7 @@ function buildWarMessage(event, regs, config, styles, { unregistered = null } = 
 
 const namesInOrder = (regs, className, canon) =>
   regs
-    .filter((r) => r.status !== 'absent' && (r.className ? canon(r.className) : UNKNOWN_CLASS) === className)
+    .filter((r) => r.status === 'join' && (r.className ? canon(r.className) : UNKNOWN_CLASS) === className)
     .map((r) => r.displayName || r.discordId);
 
 // Name list per class. Long classes continue in "<class> (tiếp)" fields and, when one embed is not
@@ -104,8 +107,12 @@ function buildListEmbeds(event, regs, classes, styles, tk) {
   if (absent.length) {
     packGroups([{ items: absent }]).forEach((c, i) => fields.push({ name: i ? '❌ Vắng (tiếp)' : `❌ Vắng (${absent.length})`, value: c.text }));
   }
+  const reserve = regs.filter((r) => r.status === 'reserve').map((r) => r.displayName || r.discordId);
+  if (reserve.length) {
+    packGroups([{ items: reserve }]).forEach((c, i) => fields.push({ name: i ? '🪑 Dự bị (tiếp)' : `🪑 Dự bị (${reserve.length})`, value: c.text }));
+  }
   const title = truncate(`📋 ${event.title}`, 256);
-  const description = `✅ Tham gia: **${s.join}** · ❌ Vắng: **${s.absent}**${linked.size ? `
+  const description = `✅ Tham gia: **${s.join}** · ❌ Vắng: **${s.absent}**${s.reserve ? ` · 🪑 Dự bị: **${s.reserve}**` : ''}${linked.size ? `
 ${TK_LEGEND}` : ''}`;
   const pages = paginateFields(fields, title.length + description.length + 12, title.length + 12);
   return pages.map((page, i) => {

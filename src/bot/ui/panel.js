@@ -42,7 +42,7 @@ function eventBlock({ event = null, stats = null }, kind) {
       lines.push(`⏰ Chốt ${discordTs(deadline, 't')} ${discordTs(deadline, 'd')} (${discordTs(deadline, 'R')})`);
     }
     lines.push(
-      `✅ **${stats.join}**/${stats.capacity} đi · ❌ ${stats.absent} vắng${stats.unregistered === null ? '' : ` · ⏳ ${stats.unregistered} chưa đăng ký`}`
+      `✅ **${stats.join}**/${stats.capacity} đi · ❌ ${stats.absent} vắng${stats.reserve ? ` · 🪑 ${stats.reserve} dự bị` : ''}${stats.unregistered === null ? '' : ` · ⏳ ${stats.unregistered} chưa đăng ký`}`
     );
     lines.push(...stats.missing.map(missingLine));
   } else {

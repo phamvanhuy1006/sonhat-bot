@@ -44,9 +44,13 @@ describe('buildWarMessage (Components V2)', () => {
     assert.equal(v2.json.length, 1);
     assert.equal(v2.json[0].type, 17);
     assert.equal(v2.json[0].accent_color, 0x2ecc71);
-    assert.deepEqual([...v2.customIds], [`war:st:${EID}:join`, `war:st:${EID}:absent`, `war:chg:${EID}`, `war:list:${EID}`, `war:tk:${EID}`, `war:mis:${EID}`]);
-    assert.ok(v2.buttons.every((b) => !b.disabled));
-    assert.ok(!v2.customIds.has(`war:st:${EID}:reserve`), 'no Dự bị button any more');
+    assert.deepEqual([...v2.customIds], [`war:st:${EID}:join`, `war:st:${EID}:absent`, `war:st:${EID}:reserve`, `war:chg:${EID}`, `war:list:${EID}`, `war:tk:${EID}`, `war:mis:${EID}`]);
+    const by = (id) => v2.buttons.find((b) => b.custom_id === id);
+    assert.equal(by(`war:st:${EID}:join`).disabled, true, '71 joins >= 60: Tham gia is disabled');
+    assert.equal(by(`war:st:${EID}:absent`).disabled, false);
+    assert.equal(by(`war:st:${EID}:reserve`).disabled, false, 'Dự bị is enabled once the join list is full');
+    assert.ok(v2.buttons.filter((b) => !b.custom_id.startsWith(`war:st:${EID}:`)).every((b) => !b.disabled));
+    assert.match(v2.text, /🪑 0 dự bị$|\n🪑 0 dự bị\n/m);
     assert.match(v2.text, /^### ⚔️ Bang chiến CN 20:00/);
     assert.match(v2.text, /\n🟢 Đang mở · chốt <t:\d+:t> <t:\d+:d> \(<t:\d+:R>\)/);
     assert.match(v2.text, /-# Trước giờ chốt đổi Tham gia \/ Vắng thoải mái\./);
@@ -103,13 +107,24 @@ describe('buildWarMessage (Components V2)', () => {
     const enough = assertV2Message(buildWarMessage(makeEvent(), makeRegs(6, { classOf: (i) => CLASSES[i % 2] }), CONFIG)).text; // 1 PT, 3+3
     assert.ok(!enough.includes('Thiếu'));
   });
-  it('locked event: the two registration buttons are disabled, the lookup buttons are not; accent orange', () => {
+  it('below capacity: Tham gia enabled, Dự bị disabled with a hint; reserve people are counted apart', () => {
+    const regs = makeRegs(5, { statusOf: (i) => (i < 3 ? 'join' : i === 3 ? 'absent' : 'reserve') });
+    const v2 = assertV2Message(buildWarMessage(makeEvent(), regs, CONFIG));
+    const by = (id) => v2.buttons.find((b) => b.custom_id === id);
+    assert.equal(by(`war:st:${EID}:join`).disabled, false);
+    assert.equal(by(`war:st:${EID}:reserve`).disabled, true);
+    assert.match(v2.text, /✅ \*\*3\*\*\/60 đi/);
+    assert.match(v2.text, /❌ 1 vắng/);
+    assert.match(v2.text, /🪑 1 dự bị · mở khi đủ 60 người/);
+  });
+  it('locked event: the three registration buttons are disabled, the lookup buttons are not; accent orange', () => {
     const msg = buildWarMessage(makeEvent({ status: 'locked' }), [], CONFIG);
     const v2 = assertV2Message(msg);
     assert.equal(v2.json[0].accent_color, 0xe67e22);
     const by = (id) => v2.buttons.find((b) => b.custom_id === id);
     assert.equal(by(`war:st:${EID}:join`).disabled, true);
     assert.equal(by(`war:st:${EID}:absent`).disabled, true);
+    assert.equal(by(`war:st:${EID}:reserve`).disabled, true);
     assert.ok(!by(`war:list:${EID}`).disabled);
     assert.ok(!by(`war:tk:${EID}`).disabled, 'links are persistent: allowed after the deadline');
     assert.match(v2.text, /🔒 Đã chốt/);
@@ -199,6 +214,19 @@ describe('buildListEmbeds', () => {
     const text = allText(buildListEmbeds(makeEvent(), regs, CLASSES));
     const missing = regs.filter((r) => r.status !== 'absent' && !text.includes(r.displayName));
     assert.deepEqual(missing.map((r) => r.displayName), [], `${missing.length} names hidden by truncation`);
+  });
+  it('reserve members sit in their own "🪑 Dự bị" field and count, not in class or join fields', () => {
+    const regs = [
+      ...makeRegs(2, { classOf: () => CLASSES[0], nameOf: (i) => `Join ${i}` }),
+      ...makeRegs(2, { classOf: () => CLASSES[0], offset: 10, statusOf: () => 'reserve', nameOf: (i) => `Dup ${i}` }),
+    ];
+    const embeds = assertAllEmbeds(buildListEmbeds(makeEvent(), regs, CLASSES));
+    const fields = embeds.flatMap((e) => e.json ? e.json.fields : e.fields);
+    const reserveField = fields.find((f) => f.name === '🪑 Dự bị (2)');
+    assert.ok(reserveField);
+    assert.match(reserveField.value, /Dup/);
+    assert.ok(!fields.find((f) => f.name.startsWith(`${EMO(CLASSES[0])} ${CLASSES[0]}`)).value.includes('Dup'));
+    assert.match(assertEmbed(embeds[0]).description, /✅ Tham gia: \*\*2\*\* · ❌ Vắng: \*\*0\*\* · 🪑 Dự bị: \*\*2\*\*/);
   });
   it('a long class continues in "<class> (tiếp)" fields', () => {
     const regs = makeRegs(80, { classOf: () => BIG });

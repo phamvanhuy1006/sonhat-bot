@@ -6,6 +6,7 @@ const gameRoster = require('../services/gameRosterService');
 const departure = require('../services/departureService');
 const { getConfigOrDefault, isOn } = require('../services/guildConfigService');
 const warService = require('../services/warService');
+const { capacityOf } = require('../services/teamService');
 const { listRegistrations } = require('../services/registrationService');
 const { dropFromActiveWars } = require('./leaverRegs');
 const { ensureMembers } = require('./memberCache');
@@ -28,7 +29,7 @@ async function stillJoined(guildId, departed) {
   try {
     const war = departed.length ? await warService.getCurrentEvent(guildId) : null;
     if (!war) return { war: null, ids: [] };
-    const joined = new Set((await listRegistrations(war._id)).filter((r) => r.status !== 'absent').map((r) => r.discordId));
+    const joined = new Set((await listRegistrations(war._id)).filter((r) => r.status === 'join').map((r) => r.discordId));
     return { war, ids: departed.map((d) => d.discordId).filter((id) => joined.has(id)) };
   } catch (err) {
     console.warn(`[departNotice] guild ${guildId}: registrations unavailable:`, err.message);
@@ -39,11 +40,12 @@ async function stillJoined(guildId, departed) {
 // The departed people are taken out of the open / locked wars right away (the user's choice, 2026-11-19: someone who left the guild
 // in game is never in a war list). Only `gone`: the "probably only another name" people keep their registration. -> the Discord ids
 // removed (each once). A failed write only leaves them in: the "still registered" section then lists them with its button.
-async function dropDeparted(client, guildId, gone) {
+async function dropDeparted(client, guildId, gone, config = null) {
   const ids = new Set(gone.map((d) => d.discordId));
   if (!ids.size) return [];
   try {
-    const wars = await dropFromActiveWars(client, guildId, (regs) => regs.map((r) => r.discordId).filter((id) => ids.has(id)), 'left_game');
+    const capacity = config ? capacityOf(config) : null;
+    const wars = await dropFromActiveWars(client, guildId, (regs) => regs.map((r) => r.discordId).filter((id) => ids.has(id)), 'left_game', { capacity });
     return [...new Set(wars.flatMap((w) => w.removed))];
   } catch (err) {
     console.warn(`[departNotice] guild ${guildId}: registrations not removed:`, err.message);
@@ -125,7 +127,7 @@ async function noticeGuild(client, guildId, { guild = null, config = null } = {}
     const hints = await mergeHintsFor(guildId, departed, roster, linked, members);
     const gone = departed.filter((d) => !hints.has(d.discordId));
     const maybe = departed.filter((d) => hints.has(d.discordId)).map((d) => ({ id: d.discordId, ...hints.get(d.discordId) }));
-    const removed = await dropDeparted(client, guildId, gone);
+    const removed = await dropDeparted(client, guildId, gone, cfg);
     const { war, ids: joined } = await stillJoined(guildId, gone);
     await channel.send(v2Create(buildDepartNotice({ rosterId, importedAt: roster.importedAt, departed: gone, joined, warTitle: war ? war.title : '', maybe, removed })));
     // the unlink button may touch only the people the lines really showed

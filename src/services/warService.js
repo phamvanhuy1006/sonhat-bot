@@ -8,7 +8,7 @@ const STATUS_LABELS = {
   published: '📢 Đã công bố đội hình',
   done: '🏁 Đã kết thúc',
 };
-const REG_LABELS = { join: 'Tham gia', absent: 'Vắng' };
+const REG_LABELS = { join: 'Tham gia', absent: 'Vắng', reserve: 'Dự bị' };
 const DUPLICATE_WINDOW = 12 * HOUR;
 // Scrim: a much narrower window, or a scrim at 20:30 would be taken for a war at 20:00 the same evening.
 const SCRIM_DUPLICATE_WINDOW = 90 * 60 * 1000;

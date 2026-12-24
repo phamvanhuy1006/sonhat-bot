@@ -50,8 +50,9 @@ for (const name of ['findFinished', 'markDone', 'findDueLocks', 'lockEvent', 'fi
   warService[name] = record(name);
 }
 
+const memberSync = require('../src/services/memberSync');
 const openPing = require('../src/bot/openPing');
-const { tick, stop } = require('../src/jobs/scheduler');
+const { tick, stop, syncMembers } = require('../src/jobs/scheduler');
 
 const NOW = vn(2026, 10, 6, 10, 0); // Tuesday
 const GUILD = '900000000000000001';
@@ -569,6 +570,30 @@ describe('scheduler.tick – no double post after a failed id save or a recent a
 });
 
 // Sanity: the pure functions used by the scheduler were not replaced.
+describe('scheduler.syncMembers (daily 12:00 Asia/Ho_Chi_Minh)', () => {
+  it('syncs every cached guild and a failing guild does not stop the others', async () => {
+    const seen = [];
+    const real = memberSync.syncGuild;
+    memberSync.syncGuild = async (guild) => {
+      seen.push(guild.id);
+      if (guild.id === 'g-bad') throw new Error('db down');
+      return { added: 1, updated: 0, removed: 0, tracked: 1 };
+    };
+    try {
+      const client = { guilds: { cache: new Map([['g1', { id: 'g1' }], ['g-bad', { id: 'g-bad' }], ['g2', { id: 'g2' }]]) } };
+      const out = await syncMembers(client);
+      assert.deepEqual(seen, ['g1', 'g-bad', 'g2']);
+      assert.deepEqual(out.map((o) => [o.guildId, o.result && o.result.added]), [['g1', 1], ['g2', 1]]);
+    } finally {
+      memberSync.syncGuild = real;
+    }
+  });
+  it('no guilds cached -> nothing synced', async () => {
+    assert.deepEqual(await syncMembers({}), []);
+    assert.deepEqual(await syncMembers({ guilds: { cache: new Map() } }), []);
+  });
+});
+
 describe('scheduler stubs', () => {
   it('pure warService helpers are the real implementations', () => {
     for (const [k, fn] of Object.entries(real)) assert.equal(warService[k], fn);

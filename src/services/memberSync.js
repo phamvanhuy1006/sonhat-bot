@@ -5,6 +5,7 @@
 const db = require('../db');
 const warService = require('./warService');
 const { memberInfo, isStranger } = require('./rosterService');
+const { classFromRoles, sameClass } = require('./registrationService');
 
 function trackedRolesOf(config) {
   return warService.trackedRoleIdsOf(config);
@@ -18,14 +19,32 @@ function isTrackedMember(info, config, trackedRoles = trackedRolesOf(config)) {
 }
 
 const DISPLAY_NAME = (info) => (typeof info.name === 'string' ? info.name : '');
+// The class role is the source of truth: exactly one configured class role names the member's class (null without one).
+const CLASS_OF = (info, config) => classFromRoles((info && info.roleNames) || [], (config && config.classes) || []);
 
-async function upsertRow(guildId, info) {
+// Discord is the source of truth for name and class: a stored class written by hand survives while the member has no class role.
+// Class changes also reach the registrations of every war that is not done yet, so lineups read the same class as Discord.
+async function propagateClass(guildId, discordId, className) {
+  await db.q(
+    `update registrations r set class_name = $3
+       from war_events w, discord_members m
+      where w.id = r.war_id and w.guild_id = $1 and w.status <> 'done'
+        and m.guild_id = $1 and m.discord_id = $2 and r.member_id = m.id
+        and r.status <> 'absent' and r.class_name is distinct from $3`,
+    [guildId, discordId, className]
+  );
+}
+
+async function upsertRow(guildId, info, roleClass = null) {
   return db.q(
-    `insert into discord_members (guild_id, discord_id, display_name) values ($1, $2, $3)
-     on conflict (guild_id, discord_id) do update set display_name = excluded.display_name
-     where excluded.display_name <> '' and discord_members.display_name is distinct from excluded.display_name
+    `insert into discord_members (guild_id, discord_id, display_name, class_name) values ($1, $2, $3, $4)
+     on conflict (guild_id, discord_id) do update set
+       display_name = case when excluded.display_name <> '' then excluded.display_name else discord_members.display_name end,
+       class_name = coalesce(excluded.class_name, discord_members.class_name)
+     where (excluded.display_name <> '' and discord_members.display_name is distinct from excluded.display_name)
+        or (excluded.class_name is not null and discord_members.class_name is distinct from excluded.class_name)
      returning id`,
-    [guildId, info.id, DISPLAY_NAME(info)]
+    [guildId, info.id, DISPLAY_NAME(info), roleClass]
   );
 }
 
@@ -63,18 +82,34 @@ async function syncInfos(guildId, infos, config) {
   for (const info of infos || []) if (isTrackedMember(info, config, trackedRoles)) wanted.set(info.id, info);
 
   return db.tx(async () => {
-    const existing = await db.q('select discord_id as "discordId", display_name as "displayName" from discord_members where guild_id = $1', [guildId]);
-    const have = new Map(existing.map((r) => [r.discordId, r.displayName]));
+    const existing = await db.q(
+      'select discord_id as "discordId", display_name as "displayName", class_name as "className" from discord_members where guild_id = $1',
+      [guildId]
+    );
+    const have = new Map(existing.map((r) => [r.discordId, r]));
     let added = 0;
     let updated = 0;
     for (const [id, info] of wanted) {
       const name = DISPLAY_NAME(info);
-      if (!have.has(id)) {
-        await db.q('insert into discord_members (guild_id, discord_id, display_name) values ($1, $2, $3) on conflict (guild_id, discord_id) do nothing', [guildId, id, name]);
+      const roleClass = CLASS_OF(info, config);
+      const haveRow = have.get(id);
+      if (!haveRow) {
+        await db.q(
+          'insert into discord_members (guild_id, discord_id, display_name, class_name) values ($1, $2, $3, $4) on conflict (guild_id, discord_id) do nothing',
+          [guildId, id, name, roleClass]
+        );
         added += 1;
-      } else if (name && name !== have.get(id)) {
-        await db.q('update discord_members set display_name = $3 where guild_id = $1 and discord_id = $2', [guildId, id, name]);
-        updated += 1;
+      } else {
+        const nameChanged = Boolean(name && name !== haveRow.displayName);
+        const classChanged = Boolean(roleClass && (!haveRow.className || !sameClass(roleClass, haveRow.className)));
+        if (nameChanged || classChanged) {
+          await db.q(
+            'update discord_members set display_name = coalesce($3, display_name), class_name = coalesce($4, class_name) where guild_id = $1 and discord_id = $2',
+            [guildId, id, nameChanged ? name : null, classChanged ? roleClass : null]
+          );
+          updated += 1;
+          if (classChanged) await propagateClass(guildId, id, roleClass);
+        }
       }
     }
     const gone = existing.map((r) => r.discordId).filter((id) => !wanted.has(id));
@@ -90,7 +125,9 @@ async function syncMember(guildId, member, config) {
   if (!trackedRoles.length) return { skipped: true };
   const info = memberInfo(member);
   if (isTrackedMember(info, config, trackedRoles)) {
-    await upsertRow(guildId, info);
+    const roleClass = CLASS_OF(info, config);
+    await upsertRow(guildId, info, roleClass);
+    if (roleClass) await propagateClass(guildId, info.id, roleClass);
     return { added: true };
   }
   return { removed: (await removeOrphan(guildId, info.id)) > 0 };

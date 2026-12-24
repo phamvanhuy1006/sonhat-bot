@@ -4,12 +4,13 @@ const db = require('../db');
 const linkService = require('./linkService');
 
 // THE joiner list of a war (everything the board shows about a person): the 'join' registrations in sign-up order ->
-// [{ id (Discord id), name (in-game name when linked, else Discord name), discordName, linked, gameClass, className (class chosen at
-// registration), rolePref, links (declared Tuyến Khiên partners), createdAt }].
+// [{ id (Discord id), name (in-game name when linked, else Discord name), discordName, linked, gameClass, className (the member's
+// class — Discord role / saved class synced on discord_members — else the class chosen at registration), rolePref, links
+// (declared Tuyến Khiên partners), createdAt }].
 async function listJoiners(warId) {
   if (!db.isId(String(warId))) return [];
   const rows = await db.q(
-    `select m.discord_id as id, m.display_name as "discordName", r.class_name as "className", m.mission_pref as "rolePref", r.created_at as "createdAt",
+    `select m.discord_id as id, m.display_name as "discordName", coalesce(m.class_name, r.class_name) as "className", m.mission_pref as "rolePref", r.created_at as "createdAt",
             m.tk_partners as links, g.name as "gameName", g.class_name as "gameClass"
        from registrations r join discord_members m on m.id = r.member_id
        left join character_links l on l.member_id = m.id

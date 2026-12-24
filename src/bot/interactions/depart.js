@@ -11,6 +11,7 @@ const warService = require('../../services/warService');
 const regService = require('../../services/registrationService');
 const memberStore = require('../../services/members');
 const { memberInfo } = require('../../services/rosterService');
+const { capacityOf } = require('../../services/teamService');
 const { eph } = require('./common');
 const { logEvent, ixCtx } = require('../../eventLog');
 
@@ -63,11 +64,11 @@ async function onUnreg(interaction, config, rosterId) {
   const current = await warService.getCurrentEvent(guildId);
   if (!war || !current || String(current._id) !== String(war._id)) return interaction.editReply('Trận bang chiến của thông báo này đã qua — không gỡ gì.');
   const listed = new Set(notice.joined);
-  const joined = (await regService.listRegistrations(war._id)).filter((r) => r.status !== 'absent' && listed.has(r.discordId)).map((r) => r.discordId);
+  const joined = (await regService.listRegistrations(war._id)).filter((r) => r.status === 'join' && listed.has(r.discordId)).map((r) => r.discordId);
   const members = joined.length ? await memberStore.listMembers(guildId, 'm.discord_id = any($2)', [joined]) : [];
   const back = new Set(members.filter((m) => m.gameName && !m.gameLeftAt).map((m) => m.discordId)); // linked to a character in the guild again
   const ids = joined.filter((id) => !back.has(id));
-  const removed = ids.length ? await regService.removeRegistrations(war._id, ids) : [];
+  const removed = ids.length ? await regService.removeRegistrations(war._id, ids, { capacity: capacityOf(config) }) : [];
   logEvent('roster', 'depart_unreg', { ...ixCtx(interaction), rosterId, eid: String(war._id), asked: ids.length, removed: removed.length, kept: back.size });
   if (removed.length) {
     scheduleRefresh(interaction.client, war._id); // the war message counts

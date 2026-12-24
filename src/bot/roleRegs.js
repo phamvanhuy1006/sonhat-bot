@@ -6,6 +6,7 @@ const guildConfigService = require('../services/guildConfigService');
 const memberSync = require('../services/memberSync');
 const memberCache = require('./memberCache');
 const leaverRegs = require('./leaverRegs');
+const { capacityOf } = require('../services/teamService');
 const { scheduleRefresh, schedulePanelRefresh } = require('./refresher');
 
 function roleIdsOf(member) {
@@ -39,7 +40,7 @@ async function onMemberRolesChange(oldMember, newMember) {
     await leaverRegs.dropFromActiveWars(client, newMember.guild.id, (regs, event) => {
       if (!regs.some((r) => r.discordId === newMember.id)) return [];
       return warService.memberEligible(config, [...after], event) ? [] : [newMember.id];
-    }, 'role_lost');
+    }, 'role_lost', { capacity: capacityOf(config) });
     try {
       await memberSync.syncMember(newMember.guild.id, newMember, config);
     } catch (err) {
@@ -66,7 +67,7 @@ async function pruneIneligible(client, guild) {
       const roles = member.roles && member.roles.cache;
       return Boolean(roles) && !warService.memberEligible(config, [...roles.keys()], event);
     });
-  }, 'role_prune');
+  }, 'role_prune', { capacity: capacityOf(config) });
 }
 
 module.exports = { onMemberRolesChange, pruneIneligible };

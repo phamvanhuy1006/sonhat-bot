@@ -637,19 +637,47 @@ describe('class from Discord role', () => {
     assert.equal(upserts[0].status, 'absent');
     assert.match(lastReply(log), /^✅ Đã ghi: \*\*Vắng\*\* · .*\n-# Đổi được tới <t:\d+:t> <t:\d+:d>\.$/);
   });
-  it('legacy "Dự bị" button: ephemeral explanation, nothing saved, the old message is redrawn', async () => {
+  it('war:st reserve: saves Dự bị with the capacity, redraws the card', async () => {
     const { i, log } = interaction(withRoles('Tố Vấn'));
     await warHandler.handle(i, ['war', 'st', EID, 'reserve']);
-    assert.equal(lastReply(log), 'Nút này đã cũ. Bấm ✅ Tham gia hoặc ❌ Vắng ở bài bang chiến.');
-    assert.deepEqual(log[0], ['deferReply']);
-    assert.deepEqual(upserts, []);
+    assert.equal(upserts[0].status, 'reserve');
+    assert.equal(upserts[0].capacity, 30); // groupCount 1: 1 x 5 PT x 6
+    assert.match(lastReply(log), /✅ Đã ghi: \*\*Dự bị\*\* · .*\n-# Đổi được tới/);
     assert.deepEqual(refreshed.map((r) => r[1]), [EID]);
   });
-  it('war:cls with the removed reserve status saves the class, registers nothing and explains', async () => {
+  it('full join list: Tham gia is refused with the Dự bị hint, nothing redrawn', async () => {
+    registrationService.upsertRegistration = async () => ({ rejected: 'full', existing: null });
+    const { i, log } = interaction(withRoles('Tố Vấn'));
+    await warHandler.handle(i, ['war', 'st', EID, 'join']);
+    assert.match(lastReply(log), /Danh sách Tham gia đã đủ \*\*30\*\* người\. Bấm 🪑 Dự bị/);
+    assert.deepEqual(refreshed, []);
+  });
+  it('Dự bị before the join list is full is refused with the Tham gia hint', async () => {
+    registrationService.upsertRegistration = async () => ({ rejected: 'not_full', existing: null });
+    const { i, log } = interaction(withRoles('Tố Vấn'));
+    await warHandler.handle(i, ['war', 'st', EID, 'reserve']);
+    assert.match(lastReply(log), /chưa đủ \*\*30\*\* người — bấm ✅ Tham gia/);
+  });
+  it('already joined pressing Tham gia again is told to press Vắng', async () => {
+    registrationService.upsertRegistration = async () => ({ rejected: 'already_join', existing: 'join' });
+    const { i, log } = interaction(withRoles('Tố Vấn'));
+    await warHandler.handle(i, ['war', 'st', EID, 'join']);
+    assert.match(lastReply(log), /Bạn đã ở danh sách Tham gia rồi/);
+  });
+  it('a Vắng that promotes reserve members says who was moved up', async () => {
+    registrationService.upsertRegistration = async (r) => ({ status: r.status, promoted: [{ discordId: '1', displayName: 'Bé Dự Bị' }] });
+    const { i, log } = interaction(withRoles('Tố Vấn'));
+    await warHandler.handle(i, ['war', 'st', EID, 'absent']);
+    assert.match(lastReply(log), /✅ Đã ghi: \*\*Vắng\*\*/);
+    assert.match(lastReply(log), /🪑 Đã đẩy \*\*Bé Dự Bị\*\* từ danh sách dự bị lên Tham gia\./);
+  });
+  it('war:cls with the reserve status saves the class and registers as Dự bị', async () => {
     const { i, log } = interaction({ ...withRoles('Thành viên'), values: ['🩸 Huyết Hà'] });
     await warHandler.handle(i, ['war', 'cls', EID, 'reserve']);
-    assert.deepEqual(upserts, []);
-    assert.match(lastReply(log).content, /Nút này đã cũ/);
+    assert.equal(upserts.length, 1);
+    assert.equal(upserts[0].status, 'reserve');
+    assert.equal(upserts[0].className, '🩸 Huyết Hà');
+    assert.match(lastReply(log).content, /^✅ Đã ghi: \*\*Dự bị\*\* · 🩸 Huyết Hà/);
   });
   it('war:cls: the role wins over the picked value and the member is told', async () => {
     const { i, log } = interaction({ ...withRoles('Thiết Y'), values: ['🩸 Huyết Hà'] });

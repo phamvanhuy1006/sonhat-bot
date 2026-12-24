@@ -1,7 +1,7 @@
 // Numbers shown on the war message and on the admin dashboard.
 const defaults = require('../../config/defaults');
 const { summarize, classId } = require('../services/registrationService');
-const { layoutOf, partyCount } = require('../services/teamService');
+const { layoutOf, partyCount, capacityOf } = require('../services/teamService');
 const { memberInfo, groupUnregistered, tracked } = require('../services/rosterService');
 const warService = require('../services/warService');
 const { isComplete } = require('./memberCache');
@@ -35,11 +35,11 @@ function progressBar(value, max, cells = 10) {
   return '▰'.repeat(filled) + '▱'.repeat(cells - filled);
 }
 
-// -> { join, absent, capacity, byClass: [{ className, count }], missing: [{ label, have, needed }], unregistered }
+// -> { join, absent, reserve, capacity, byClass: [{ className, count }], missing: [{ label, have, needed }], unregistered }
 // `config` = guild config ({ classes, groupCount }); `unregistered` = number | null (see unregisteredCount).
 function eventStats(event, regs, config, { unregistered = null } = {}) {
   const layout = layoutOf(config);
-  const capacity = partyCount(layout) * layout.partySize;
+  const capacity = capacityOf(config);
   const s = summarize(regs, (config && config.classes) || defaults.classes);
   const join = s.join;
   const needed = Math.min(Math.ceil(join / layout.partySize), partyCount(layout));
@@ -50,6 +50,7 @@ function eventStats(event, regs, config, { unregistered = null } = {}) {
   return {
     join,
     absent: s.absent,
+    reserve: s.reserve,
     capacity,
     byClass: s.byClass.map((c) => ({ className: c.className, count: c.join })).filter((c) => c.count > 0),
     missing,
@@ -59,4 +60,4 @@ function eventStats(event, regs, config, { unregistered = null } = {}) {
 
 const missingLine = (m) => `⚠️ Thiếu ${m.label}: ${m.have}/${m.needed} PT`;
 
-module.exports = { completeInfos, unregisteredCount, roleIsEmpty, progressBar, eventStats, missingLine };
+module.exports = { completeInfos, unregisteredCount, roleIsEmpty, progressBar, eventStats, capacityOf, missingLine };

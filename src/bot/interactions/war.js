@@ -14,6 +14,7 @@ const { stylesOf, styleOf, editReplyWithEmojiFallback } = require('../classStyle
 const { liveRegs, liveName } = require('../liveNames');
 const linkService = require('../../services/linkService');
 const { buildTkPanel } = require('../ui/tuyenKhien');
+const { capacityOf } = require('../../services/teamService');
 const { logEvent, ixCtx } = require('../../eventLog');
 
 // "<emoji> Plain name" of a class, styled like the war embed (server emoji when matched, else the unicode fallback).
@@ -25,12 +26,28 @@ const classLabel = (interaction, config, className) => {
 // The member's class is whatever class role they hold (exactly one), else null.
 const roleClassOf = (interaction, config) => regService.classFromRoles(roleNamesOf(interaction), config.classes);
 
-const STATUSES = ['join', 'absent']; // 'Dự bị' is no longer a member choice (old buttons: RESERVE_GONE)
-const RESERVE_GONE = 'Nút này đã cũ. Bấm ✅ Tham gia hoặc ❌ Vắng ở bài bang chiến.';
+const STATUSES = ['join', 'absent', 'reserve'];
 const CLOSED = '🔒 Đã hết hạn đăng ký trận này.';
 const NOT_FOUND = 'Không tìm thấy bang chiến này (có thể đã bị xoá).';
 const NOT_PUBLISHED = 'Chưa công bố đội hình.';
 const ENDED = 'Bang chiến đã kết thúc.';
+
+// Why a registration was not written: the join list is full (press Dự bị), Dự bị while there is still a place (press Tham gia),
+// already joined (press Vắng to leave), or the event closed meanwhile.
+const rejection = (reason, cap, existing) => {
+  if (reason === 'full')
+    return existing === 'reserve'
+      ? `🪑 Bạn đang ở danh sách dự bị (đã đủ **${cap}** người Tham gia). Khi có người báo vắng, bạn sẽ được đẩy lên theo thứ tự đăng ký.`
+      : `🔒 Danh sách Tham gia đã đủ **${cap}** người. Bấm 🪑 Dự bị để vào danh sách dự bị.`;
+  if (reason === 'already_join') return '✅ Bạn đã ở danh sách Tham gia rồi. Muốn rời đội thì bấm ❌ Vắng.';
+  if (reason === 'not_full') return `✅ Danh sách Tham gia chưa đủ **${cap}** người — bấm ✅ Tham gia để vào đội.`;
+  return CLOSED;
+};
+
+const promotedLine = (promoted) =>
+  promoted && promoted.length
+    ? `\n🪑 Đã đẩy ${promoted.map((p) => `**${escapeMarkdown(String(p.displayName || p.discordId))}**`).join(', ')} từ danh sách dự bị lên Tham gia.`
+    : '';
 
 // The confirmation after a click: what was saved and until when it can be changed.
 const recorded = (event, status, label) =>
@@ -89,9 +106,9 @@ async function loadEvent(interaction, eventId) {
 
 // Save registration; absent members are removed from any team. `event` must come from a read made right before
 // this call (no other DB round trip in between): it is the deadline re-check, so there is no second read here.
-// Returns false (nothing saved) when that event is already closed.
-async function register(interaction, event, status, className) {
-  if (!event || !warService.canRegister(event, new Date())) return false;
+// -> { ok, reason, existing, saved, promoted }; ok false with 'closed' when the event closed, else the capacity refusal.
+async function register(interaction, event, status, className, config) {
+  if (!event || !warService.canRegister(event, new Date())) return { ok: false, reason: 'closed' };
   // onlyIfOpen: re-checked under the war row's lock, so a lock / publish that commits meanwhile wins and the click is refused
   const saved = await regService.upsertRegistration({
     eventId: event._id,
@@ -101,21 +118,17 @@ async function register(interaction, event, status, className) {
     status,
     className,
     onlyIfOpen: true,
+    capacity: capacityOf(config),
   });
-  if (saved === null) return false;
+  if (saved === null) return { ok: false, reason: 'closed' };
+  if (saved && saved.rejected) return { ok: false, reason: saved.rejected, existing: saved.existing ?? null };
   scheduleRefresh(interaction.client, event._id);
-  return true;
+  return { ok: true, saved, promoted: (saved && saved.promoted) || [] };
 }
 
 // war:st:<eid>:<status>
 async function onStatus(interaction, eventId, status) {
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-  if (status === 'reserve') {
-    // an old message still shows the removed button: say so and redraw it
-    const old = await loadEvent(interaction, eventId);
-    if (old) scheduleRefresh(interaction.client, old._id);
-    return interaction.editReply(RESERVE_GONE);
-  }
   if (!STATUSES.includes(status)) return interaction.editReply(NOT_FOUND);
   // One round trip for the event and the member together (config is cached), then straight to the write.
   const [event, config, member] = await Promise.all([
@@ -155,10 +168,12 @@ async function onStatus(interaction, eventId, status) {
           .saveMemberClass(interaction.guildId, interaction.user.id, displayNameOf(interaction), roleClass)
           .catch((err) => console.error('saveMemberClass failed', err))
       : null;
-  const [ok] = await Promise.all([register(interaction, event, status, className), syncClass]);
-  logEvent('war', 'register', { ...ixCtx(interaction), eid: eventId, status, classFrom: roleClass ? 'role' : 'saved', result: ok ? 'ok' : 'closed' });
-  if (!ok) return interaction.editReply(CLOSED);
-  return interaction.editReply(await withGameNameNudge(interaction, eventId, recorded(event, status, classLabel(interaction, config, className)), status, member));
+  const [result] = await Promise.all([register(interaction, event, status, className, config), syncClass]);
+  logEvent('war', 'register', { ...ixCtx(interaction), eid: eventId, status, classFrom: roleClass ? 'role' : 'saved', result: result.ok ? 'ok' : result.reason, promoted: result.promoted ? result.promoted.length : undefined });
+  if (!result.ok) {
+    return interaction.editReply(result.reason === 'closed' ? CLOSED : rejection(result.reason, capacityOf(config), result.existing));
+  }
+  return interaction.editReply(await withGameNameNudge(interaction, eventId, `${recorded(event, status, classLabel(interaction, config, className))}${promotedLine(result.promoted)}`, status, member));
 }
 
 // war:cls:<eid>:<status|-> ; '-' = change class only
@@ -184,11 +199,6 @@ async function onClass(interaction, eventId, status) {
   if (status !== '-') {
     if (!event) return interaction.editReply({ content: NOT_FOUND, components: [] });
     if (!open) return interaction.editReply({ content: `${note}Đã lưu phái ${classLabel(interaction, config, className)}.\n${CLOSED}`, components: [] });
-    if (status === 'reserve') {
-      scheduleRefresh(interaction.client, event._id);
-      return interaction.editReply({ content: `${note}Đã lưu phái ${classLabel(interaction, config, className)}.
-${RESERVE_GONE}`, components: [] });
-    }
     if (!STATUSES.includes(status)) return interaction.editReply({ content: NOT_FOUND, components: [] });
     const allowedRoleIds = warService.displayRoleIdsOf(config, event);
     if (!isEligible(interaction.member, config, event)) {
@@ -199,12 +209,13 @@ ${RESERVE_GONE}`, components: [] });
       logEvent('war', 'register', { ...ixCtx(interaction), eid: eventId, status, classFrom: 'asked', result: 'left_guild' });
       return interaction.editReply({ content: `${note}Đã lưu phái ${classLabel(interaction, config, className)}.\n${leftRefusal(memberDoc.gameName, warService.sideOf(event) === 'branch' ? 'Bang nhánh' : 'Bang chiến')}`, components: [] });
     }
-    const registered = await register(interaction, event, status, className);
-    logEvent('war', 'register', { ...ixCtx(interaction), eid: eventId, status, classFrom: 'asked', result: registered ? 'ok' : 'closed' });
-    if (!registered) {
-      return interaction.editReply({ content: `${note}Đã lưu phái ${classLabel(interaction, config, className)}.\n${CLOSED}`, components: [] });
+    const result = await register(interaction, event, status, className, config);
+    logEvent('war', 'register', { ...ixCtx(interaction), eid: eventId, status, classFrom: 'asked', result: result.ok ? 'ok' : result.reason, promoted: result.promoted ? result.promoted.length : undefined });
+    if (!result.ok) {
+      const why = result.reason === 'closed' ? CLOSED : rejection(result.reason, capacityOf(config), result.existing);
+      return interaction.editReply({ content: `${note}Đã lưu phái ${classLabel(interaction, config, className)}.\n${why}`, components: [] });
     }
-    const done = await withGameNameNudge(interaction, eventId, `${note}${recorded(event, status, classLabel(interaction, config, className))}`, status, memberDoc);
+    const done = await withGameNameNudge(interaction, eventId, `${note}${recorded(event, status, classLabel(interaction, config, className))}${promotedLine(result.promoted)}`, status, memberDoc);
     return interaction.editReply(typeof done === 'string' ? { content: done, components: [] } : done);
   }
 

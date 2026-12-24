@@ -39,13 +39,13 @@ const BACK_DAYS = 30; // 'Quay lại' for this many days after the import that l
 const FRESH_DAYS = 7; // 'Mới vào' up to this many days in the guild
 const DAY_MS = 24 * 3600 * 1000;
 const LINK = { admin: 'Admin ghép', self: 'Tự liên kết', selfFree: 'Tự gõ tên', auto: 'Tự khớp tên' };
-const WEEK_STATE = { join: '✅ Đi', absent: '❌ Vắng', none: '⏳ Chưa báo' };
+const WEEK_STATE = { join: '✅ Đi', reserve: '🪑 Dự bị', absent: '❌ Vắng', none: '⏳ Chưa báo' };
 // a past war. With the war's result screen imported (attendance): went (registered or not), registered but did not come; without it
 // the registration alone tells. notYet = joined the guild after that war.
-const WAR_STATE = { join: '✅ Đi', none: '⏳ Không đi', absent: '❌ Vắng', noShow: '⚠️ Đăng ký nhưng không tham gia', notYet: '🆕 Chưa vào bang' };
+const WAR_STATE = { join: '✅ Đi', reserve: '🪑 Dự bị', none: '⏳ Không đi', absent: '❌ Vắng', noShow: '⚠️ Đăng ký nhưng không tham gia', notYet: '🆕 Chưa vào bang' };
 // the same states in the BaoDanh matrix (one mark per war): V = went, X = said no, ! = registered but did not come, – = not in the guild yet,
 // blank = no answer
-const MATRIX_STATE = { join: 'V', none: '', absent: 'X', noShow: '!', notYet: '–' };
+const MATRIX_STATE = { join: 'V', reserve: 'D', none: '', absent: 'X', noShow: '!', notYet: '–' };
 const MATRIX_FIXED = ['STT', 'Tên game', 'Phái']; // then one column per war (dd/mm), 'Số trận đi'
 const EVENT_STATUS = { open: 'Đang mở', locked: 'Đã chốt', cancelled: 'Đã huỷ', done: 'Đã kết thúc' };
 const EVENT_REPLY = { yes: '✅ Tham gia', maybe: '❓ Có thể', no: '❌ Không' };
@@ -187,7 +187,7 @@ function buildSheet(data, { sep = ',' } = {}) {
   // ---- BangChien_TuanNay ----
   const weekRegs = new Map(((week && week.regs) || []).map((r) => [r.discordId, r]));
   const when = (r) => (r ? formatLocalDateTime(new Date(r.updatedAt || r.createdAt)) : '');
-  const state = (r) => (!r ? WEEK_STATE.none : r.status === 'absent' ? WEEK_STATE.absent : WEEK_STATE.join);
+  const state = (r) => (!r ? WEEK_STATE.none : r.status === 'absent' ? WEEK_STATE.absent : r.status === 'reserve' ? WEEK_STATE.reserve : WEEK_STATE.join);
   const weekRows = chars.map((g) => {
     const link = links.get(g.name);
     const reg = link ? weekRegs.get(link.id) : null;
@@ -233,7 +233,7 @@ function buildSheet(data, { sep = ',' } = {}) {
     const got = id && screened.has(key) && seen.get(id) ? seen.get(id).byWar.get(key) : undefined;
     if (got === 'came' || got === 'walkIn') return 'join';
     if (got === 'noShow') return 'noShow';
-    if (r) return r.status === 'absent' ? 'absent' : 'join';
+    if (r) return r.status === 'absent' ? 'absent' : r.status === 'reserve' ? 'reserve' : 'join';
     return joinedAt && joinedAt > new Date(w.war.startAt) ? 'notYet' : 'none';
   };
   const mark = (w, id, joinedAt) => WAR_STATE[stateOf(w, id, joinedAt)];

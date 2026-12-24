@@ -131,7 +131,7 @@ create table registrations (
   war_id        char(24) not null,
   member_id     bigint not null,
   guild_id      text not null,
-  status        text not null check (status in ('join', 'absent')),
+  status        text not null check (status in ('join', 'absent', 'reserve')),
   class_name    text,                           -- class at click time
   created_at    timestamptz not null default now(),
   updated_at    timestamptz not null default now(),

@@ -4,6 +4,8 @@
 const warService = require('../services/warService');
 const regService = require('../services/registrationService');
 const memberSync = require('../services/memberSync');
+const guildConfigService = require('../services/guildConfigService');
+const { capacityOf } = require('../services/teamService');
 const { ensureMembers } = require('./memberCache');
 const { scheduleRefresh, schedulePanelRefresh } = require('./refresher');
 const { logEvent } = require('../eventLog');
@@ -11,13 +13,13 @@ const { logEvent } = require('../eventLog');
 const ACTIVE = new Set(['open', 'locked']);
 
 // -> [{ eventId, removed: [discordId] }] for the wars that lost somebody. `pick(regs, event)` -> the Discord ids to remove from that war.
-async function dropFromActiveWars(client, guildId, pick, reason) {
+async function dropFromActiveWars(client, guildId, pick, reason, { capacity = null } = {}) {
   const events = (await warService.listActiveEvents(guildId)).filter((e) => ACTIVE.has(e.status));
   const out = [];
   for (const event of events) {
     const ids = pick(await regService.listRegistrations(event._id), event);
     if (!ids.length) continue;
-    const removed = await regService.removeRegistrations(event._id, ids, { withAbsent: true });
+    const removed = await regService.removeRegistrations(event._id, ids, { withAbsent: true, capacity });
     if (!removed.length) continue;
     out.push({ eventId: String(event._id), removed });
     logEvent('war', 'leaver_unreg', { guild: guildId, eid: String(event._id), removed: removed.length, reason });
@@ -32,7 +34,8 @@ async function dropFromActiveWars(client, guildId, pick, reason) {
 async function onMemberLeave(member) {
   try {
     if (!member || !member.guild || (member.user && member.user.bot)) return;
-    await dropFromActiveWars(member.client || member.guild.client, member.guild.id, (regs) => (regs.some((r) => r.discordId === member.id) ? [member.id] : []), 'left');
+    const config = await guildConfigService.getOrCreateConfig(member.guild.id);
+    await dropFromActiveWars(member.client || member.guild.client, member.guild.id, (regs) => (regs.some((r) => r.discordId === member.id) ? [member.id] : []), 'left', { capacity: capacityOf(config) });
     try {
       await memberSync.removeMember(member.guild.id, member.id);
     } catch (err) {
@@ -47,7 +50,8 @@ async function onMemberLeave(member) {
 async function pruneLeavers(client, guild) {
   const { complete, members } = await ensureMembers(guild);
   if (!complete) return [];
-  return dropFromActiveWars(client, guild.id, (regs) => regs.map((r) => r.discordId).filter((id) => !members.has(id)), 'startup');
+  const config = await guildConfigService.getOrCreateConfig(guild.id);
+  return dropFromActiveWars(client, guild.id, (regs) => regs.map((r) => r.discordId).filter((id) => !members.has(id)), 'startup', { capacity: capacityOf(config) });
 }
 
 module.exports = { onMemberLeave, pruneLeavers, dropFromActiveWars };

@@ -86,16 +86,23 @@ button { font: inherit; color: inherit; }
 .board { display: grid; gap: 20px; }
 
 .group { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 14px; box-shadow: var(--shadow); }
-.group-head { display: flex; align-items: baseline; gap: 12px; margin: 2px 4px 12px; }
+.group-head { display: flex; align-items: center; gap: 12px; margin: 2px 4px 12px; }
 .group-head h2 { font-size: 17px; }
 .group-bar { flex: 1; height: 6px; border-radius: 99px; background: var(--sunk); overflow: hidden; }
 .group-bar i { display: block; height: 100%; background: var(--ink); border-radius: inherit; transition: width 300ms var(--ease); }
 .group-count { font-size: 13px; color: var(--muted); }
+.group-del { flex: none; width: 28px; height: 28px; padding: 0; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--paper); color: var(--muted); font: inherit; font-size: 18px; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; transition-property: color, background-color, border-color; transition-duration: 120ms; }
+.group-del:hover { color: var(--bad); background: var(--bad-bg); border-color: var(--bad); }
+.group-add { justify-self: start; min-height: 44px; padding: 0 18px; border: 1px dashed #cbbfa8; border-radius: var(--r-lg); background: var(--surface); color: var(--muted); font-weight: 600; cursor: pointer; transition-property: color, background-color, border-color; transition-duration: 120ms; }
+.group-add:hover { color: var(--accent); background: #fff3ef; border-color: var(--accent); }
 .parties { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
 
 .pt { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-md); padding: 8px; display: grid; gap: 6px; align-content: start; }
-.pt-head { display: flex; justify-content: space-between; align-items: center; padding: 0 2px 2px; }
+.pt-head { display: flex; justify-content: space-between; align-items: center; gap: 4px; padding: 0 2px 2px; cursor: grab; user-select: none; touch-action: none; }
+.pt-grip { flex: none; color: var(--muted); font-size: 13px; line-height: 1; cursor: grab; padding: 2px 1px; }
 .pt-head h3 { font-size: 13px; letter-spacing: .02em; }
+.pt.dragging { opacity: .35; }
+.pt.over { border-color: var(--accent); background: #fff3ef; box-shadow: inset 0 0 0 2px var(--accent); }
 .pt-count { font-size: 12px; color: var(--muted); }
 .pt-warn { font-size: 12px; color: var(--warn); background: var(--warn-bg); border-radius: var(--r-sm); padding: 3px 6px; }
 
@@ -142,6 +149,7 @@ button { font: inherit; color: inherit; }
 .person .tag { font-size: 10px; font-weight: 700; color: color-mix(in srgb, var(--c) 70%, #000); }
 
 .ghost { position: fixed; z-index: 100; pointer-events: none; width: 200px; transform: rotate(-2deg) scale(1.03); box-shadow: var(--shadow-lift); }
+.ghost.pt-ghost { opacity: .95; transform: rotate(-1deg) scale(1); }
 
 /* ---------- pool ---------- */
 .pool { position: sticky; top: 92px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow); display: flex; flex-direction: column; max-height: calc(100vh - 112px); }
@@ -258,6 +266,6 @@ button { font: inherit; color: inherit; }
 @media (max-width: 420px) { .pfields { grid-template-columns: 1fr; } }
 .err { color: var(--bad); font-size: 13px; margin: 6px 0 0; min-height: 1em; }
 @media (max-width: 600px) { .overlay { align-items: flex-end; padding: 0; } .sheet { width: 100%; border-radius: var(--r-lg) var(--r-lg) 0 0; } }
-.pt-name { border: 0; background: none; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; border-radius: 4px; }
+.pt-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; border: 0; background: none; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; border-radius: 4px; }
 .pt-name:hover h3 { text-decoration: underline dotted; text-underline-offset: 3px; }
 .pt-name h3 span { font-weight: 600; }

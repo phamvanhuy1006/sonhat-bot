@@ -12,7 +12,7 @@
   }
   const { war, layout, classes } = DATA;
   const STORE = `xep-doi:${war.id}`;
-  const TOTAL = layout.groups * layout.parties * layout.size;
+  const MAX_GROUPS = 20;
   const DRAG_PX = 6;
   const NOTE_MAX = 80;
   const SKILL_MAX = 40;
@@ -59,6 +59,7 @@
 
   // ---------- state ----------
   const state = {
+    groups: layout.groups,
     slots: {},
     tasks: {}, // member id -> task key ('' = none); absent = their own wish
     notes: {}, // 'g-p' -> note
@@ -107,12 +108,24 @@
     else delete state.edits[id];
   }
 
-  const SAVED_KEYS = ['slots', 'tasks', 'notes', 'names', 'leads', 'captains', 'extra', 'edits', 'removed', 'customTasks', 'customLeads'];
+  const SAVED_KEYS = ['groups', 'slots', 'tasks', 'notes', 'names', 'leads', 'captains', 'extra', 'edits', 'removed', 'customTasks', 'customLeads'];
+  const totalSlots = () => state.groups * layout.parties * layout.size;
+  const groupCountOf = (v) => {
+    const n = Number(v);
+    if (!Number.isFinite(n) || n < 1) return Math.min(MAX_GROUPS, Math.max(1, layout.groups || 1));
+    return Math.min(MAX_GROUPS, Math.floor(n));
+  };
   const snapshot = () => Object.fromEntries(SAVED_KEYS.map((k) => [k, state[k]]));
   // takes a saved object (browser or .json file), keeping only what still makes sense for this war's data
   function restore(saved) {
     const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
     const arr = (v) => (Array.isArray(v) ? v : []);
+    state.groups = saved.groups == null ? groupCountOf(layout.groups) : groupCountOf(saved.groups);
+    const ptKeyOk = (k) => {
+      if (!/^\d+-\d+$/.test(k)) return false;
+      const [g, p] = k.split('-').map(Number);
+      return g >= 1 && g <= state.groups && p >= 1 && p <= layout.parties;
+    };
     state.customTasks = arr(saved.customTasks).filter((t) => t && t.key && t.label).slice(0, MAX_CUSTOM).map((t) => ({ key: String(t.key), label: clip(t.label, LABEL_MAX) }));
     state.customLeads = arr(saved.customLeads).filter((t) => t && t.key && t.label).slice(0, MAX_CUSTOM).map((t) => ({ key: String(t.key), label: clip(t.label, LABEL_MAX) }));
     state.extra = arr(saved.extra).filter((m) => m && m.id && m.name).map((m) => ({ id: String(m.id), name: clip(m.name, 40), cls: String(m.cls || ''), manual: true }));
@@ -137,8 +150,8 @@
     state.slots = cleanSlots(saved.slots, live);
     const taskKeys = new Set(['', ...allTasks().map((t) => t.key)]);
     state.tasks = Object.fromEntries(Object.entries(obj(saved.tasks)).filter(([id, k]) => known.has(id) && taskKeys.has(k)));
-    state.notes = Object.fromEntries(Object.entries(obj(saved.notes)).map(([k, v]) => [k, clip(v, NOTE_MAX)]).filter(([k, v]) => /^\d+-\d+$/.test(k) && v));
-    state.names = Object.fromEntries(Object.entries(obj(saved.names)).map(([k, v]) => [k, clip(v, LABEL_MAX)]).filter(([k, v]) => /^\d+-\d+$/.test(k) && v));
+    state.notes = Object.fromEntries(Object.entries(obj(saved.notes)).map(([k, v]) => [k, clip(v, NOTE_MAX)]).filter(([k, v]) => ptKeyOk(k) && v));
+    state.names = Object.fromEntries(Object.entries(obj(saved.names)).map(([k, v]) => [k, clip(v, LABEL_MAX)]).filter(([k, v]) => ptKeyOk(k) && v));
     const leadKeys = new Set(allLeads().map((l) => l.key));
     state.leads = Object.fromEntries(Object.entries(obj(saved.leads)).filter(([k, id]) => leadKeys.has(k) && live.has(id)));
     state.captains = arr(saved.captains).filter((id) => live.has(id));
@@ -149,7 +162,7 @@
     const seen = new Set();
     for (const [k, id] of Object.entries(slots || {})) {
       const [g, p, s] = k.split('-').map(Number);
-      if (!(g >= 1 && g <= layout.groups && p >= 1 && p <= layout.parties && s >= 1 && s <= layout.size)) continue;
+      if (!(g >= 1 && g <= state.groups && p >= 1 && p <= layout.parties && s >= 1 && s <= layout.size)) continue;
       if (!live.has(id) || seen.has(id)) continue;
       seen.add(id);
       out[k] = id;
@@ -215,6 +228,76 @@
     commit();
   }
 
+  // the people currently placed in Nhóm g
+  function countInGroup(g) {
+    let n = 0;
+    for (let p = 1; p <= layout.parties; p++) for (let s = 1; s <= layout.size; s++) if (state.slots[`${g}-${p}-${s}`]) n++;
+    return n;
+  }
+  // drop Nhóm g and move every later group one step up (keys keep their g-p / g-p-s shape)
+  function remapGroupKeys(obj, removedG) {
+    const out = {};
+    for (const [k, v] of Object.entries(obj)) {
+      const parts = k.split('-').map(Number);
+      if (parts[0] === removedG) continue;
+      if (parts[0] > removedG) parts[0] -= 1;
+      out[parts.join('-')] = v;
+    }
+    return out;
+  }
+  function addGroup() {
+    if (state.groups >= MAX_GROUPS) return toast(`Tối đa ${MAX_GROUPS} nhóm.`);
+    state.groups += 1;
+    commit();
+    toast(`Đã thêm Nhóm ${state.groups}.`);
+  }
+  function removeGroup(g) {
+    const count = countInGroup(g);
+    state.slots = remapGroupKeys(state.slots, g);
+    state.notes = remapGroupKeys(state.notes, g);
+    state.names = remapGroupKeys(state.names, g);
+    state.groups -= 1;
+    state.selected = null;
+    commit();
+    toast(`Đã xoá Nhóm ${g}.${count ? ` ${count} người về Chưa xếp.` : ''}`);
+  }
+  function askRemoveGroup(g) {
+    if (state.groups <= 1) return toast('Phải giữ ít nhất 1 nhóm.');
+    const count = countInGroup(g);
+    openDialog(
+      el('h3', {}, `Xoá Nhóm ${g}?`),
+      el('small', {}, count ? `${count} người trong nhóm sẽ về cột Chưa xếp. Các nhóm sau dồn lên một bậc.` : 'Các nhóm sau dồn lên một bậc.'),
+      row(sbtn('Huỷ', closeDialog), sbtn('Xoá nhóm', () => {
+        closeDialog();
+        removeGroup(g);
+      }, 'dg'))
+    );
+  }
+  // drag one PT card onto another: the two positions swap (people, PT name, note and count all follow the card)
+  function swapPt(aKey, bKey) {
+    if (!aKey || !bKey || aKey === bKey) return;
+    const [ga, pa] = aKey.split('-').map(Number);
+    const [gb, pb] = bKey.split('-').map(Number);
+    for (let s = 1; s <= layout.size; s++) {
+      const ka = `${ga}-${pa}-${s}`, kb = `${gb}-${pb}-${s}`;
+      const ma = state.slots[ka], mb = state.slots[kb];
+      if (mb) state.slots[ka] = mb;
+      else delete state.slots[ka];
+      if (ma) state.slots[kb] = ma;
+      else delete state.slots[kb];
+    }
+    for (const bag of [state.names, state.notes]) {
+      const va = bag[aKey], vb = bag[bKey];
+      if (vb !== undefined) bag[aKey] = vb;
+      else delete bag[aKey];
+      if (va !== undefined) bag[bKey] = va;
+      else delete bag[bKey];
+    }
+    state.selected = null;
+    commit();
+    toast('Đã đổi chỗ PT.');
+  }
+
   // ---------- render ----------
   const pill = (t) => el('span', { class: 'pill', style: `--t:${t.color}`, title: `Nhiệm vụ: ${t.label}` }, t.label);
   function personChip(m, { inSlot = false } = {}) {
@@ -277,7 +360,7 @@
     // board
     const board = $('board');
     board.replaceChildren();
-    for (let g = 1; g <= layout.groups; g++) {
+    for (let g = 1; g <= state.groups; g++) {
       const parties = el('div', { class: 'parties' });
       let groupCount = 0;
       for (let p = 1; p <= layout.parties; p++) {
@@ -296,8 +379,8 @@
         parties.append(
           el(
             'div',
-            { class: 'pt' },
-            el('div', { class: 'pt-head' }, el('button', { class: 'pt-name', type: 'button', 'data-name': ptKey, title: 'Đặt tên PT (vd: Đoàn Thủ)' }, el('h3', {}, `PT ${p}`, state.names[ptKey] ? el('span', {}, ` (${state.names[ptKey]})`) : null)), el('span', { class: 'pt-count' }, `${inPt.length}/${layout.size}`)),
+            { class: 'pt', 'data-pt': ptKey },
+            el('div', { class: 'pt-head' }, el('span', { class: 'pt-grip', title: 'Kéo để đổi chỗ PT', 'aria-hidden': 'true' }, '⠿'), el('button', { class: 'pt-name', type: 'button', 'data-name': ptKey, title: 'Đặt tên PT (vd: Đoàn Thủ)' }, el('h3', {}, `PT ${p}`, state.names[ptKey] ? el('span', {}, ` (${state.names[ptKey]})`) : null)), el('span', { class: 'pt-count' }, `${inPt.length}/${layout.size}`)),
             slots,
             el('button', { class: `note${note ? '' : ' empty'}`, type: 'button', 'data-note': ptKey, title: 'Ghi chú PT' }, '📝 ', note ? el('b', {}, note) : 'Thêm ghi chú PT'),
             missing.length ? el('div', { class: 'pt-warn' }, `Thiếu ${missing.join(', ')}`) : null
@@ -309,11 +392,19 @@
         el(
           'article',
           { class: 'group' },
-          el('div', { class: 'group-head' }, el('h2', {}, `Nhóm ${g}`), el('div', { class: 'group-bar', 'aria-hidden': 'true' }, el('i', { style: `width:${(groupCount / max) * 100}%` })), el('span', { class: 'group-count num' }, `${groupCount}/${max}`)),
+          el(
+            'div',
+            { class: 'group-head' },
+            el('h2', {}, `Nhóm ${g}`),
+            el('div', { class: 'group-bar', 'aria-hidden': 'true' }, el('i', { style: `width:${(groupCount / max) * 100}%` })),
+            el('span', { class: 'group-count num' }, `${groupCount}/${max}`),
+            el('button', { class: 'group-del', type: 'button', 'data-del-group': String(g), title: `Xoá Nhóm ${g}`, 'aria-label': `Xoá Nhóm ${g}` }, '−')
+          ),
           parties
         )
       );
     }
+    board.append(el('button', { class: 'group-add', type: 'button', 'data-add-group': '1', title: 'Thêm nhóm mới' }, '+ Thêm nhóm'));
     // pool
     const q = state.filter.trim().toLowerCase();
     const left = list.filter((m) => !placed.has(m.id));
@@ -334,7 +425,7 @@
     removedBtn.hidden = !state.removed.length;
     removedBtn.textContent = `🗑 Đã bỏ (${state.removed.length})`;
     // header
-    $('stat-placed').textContent = `${placed.size}/${TOTAL}`;
+    $('stat-placed').textContent = `${placed.size}/${totalSlots()}`;
     $('stat-left').textContent = left.length;
     $('stat-task').textContent = list.filter((m) => placed.has(m.id) && !taskOf(m)).length;
   }
@@ -663,22 +754,51 @@
   }
 
   // ---------- pointer: drag, or tap ----------
-  let press = null; // { id, x, y, chip, ghost, over }
+  let press = null; // { kind: 'person' | 'pt', x, y, chip, ghost, over, ... }
+  let suppressPtClick = false;
   document.addEventListener('pointerdown', (e) => {
-    if (!dlg.hidden || e.target.closest('.x, .ed')) return;
+    if (!dlg.hidden || e.button > 0) return;
+    const ptHead = e.target.closest('.pt-head');
+    if (ptHead) {
+      const card = ptHead.closest('.pt');
+      if (!card || !card.dataset.pt) return;
+      press = { kind: 'pt', key: card.dataset.pt, x: e.clientX, y: e.clientY, chip: card, ghost: null, over: null };
+      return;
+    }
+    if (e.target.closest('.x, .ed')) return;
     const chip = e.target.closest('.person');
-    if (!chip || e.button > 0) return;
-    press = { id: chip.dataset.id, x: e.clientX, y: e.clientY, chip, ghost: null, over: null };
+    if (!chip) return;
+    press = { kind: 'person', id: chip.dataset.id, x: e.clientX, y: e.clientY, chip, ghost: null, over: null };
   });
   document.addEventListener('pointermove', (e) => {
     if (!press) return;
     if (!press.ghost) {
       if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < DRAG_PX) return;
       press.ghost = press.chip.cloneNode(true);
-      press.ghost.classList.add('ghost');
-      press.ghost.classList.remove('selected');
+      if (press.kind === 'pt') {
+        const w = press.chip.getBoundingClientRect().width;
+        press.ghost.classList.add('ghost', 'pt-ghost');
+        press.ghost.style.width = `${w}px`;
+        press.gw = w;
+      } else {
+        press.ghost.classList.add('ghost');
+        press.ghost.classList.remove('selected');
+      }
       document.body.append(press.ghost);
       press.chip.classList.add('dragging');
+    }
+    if (press.kind === 'pt') {
+      press.ghost.style.left = `${e.clientX - (press.gw || 100) / 2}px`;
+      press.ghost.style.top = `${e.clientY - 22}px`;
+      const under = document.elementFromPoint(e.clientX, e.clientY);
+      const hit = under && under.closest('.pt');
+      const target = hit && hit !== press.chip ? hit : null;
+      if (press.over !== target) {
+        if (press.over) press.over.classList.remove('over');
+        press.over = target;
+        if (target) target.classList.add('over');
+      }
+      return;
     }
     press.ghost.style.left = `${e.clientX - 100}px`;
     press.ghost.style.top = `${e.clientY - 22}px`;
@@ -707,12 +827,21 @@
     if (p.ghost) {
       p.ghost.remove();
       p.chip.classList.remove('dragging');
+      if (p.kind === 'pt') {
+        suppressPtClick = true;
+        setTimeout(() => {
+          suppressPtClick = false;
+        }, 0);
+        if (cancelled || !p.over) return;
+        swapPt(p.key, p.over.dataset.pt);
+        return;
+      }
       if (cancelled || !p.over) return;
       if (p.over.dataset.slot) place(p.id, p.over.dataset.slot);
       else place(p.id, null);
       return;
     }
-    if (cancelled) return;
+    if (cancelled || p.kind === 'pt') return;
     tapPerson(p.id);
   }
   document.addEventListener('pointerup', (e) => endPress(e, false));
@@ -720,6 +849,14 @@
 
   document.addEventListener('click', (e) => {
     if (!dlg.hidden) return;
+    if (suppressPtClick) {
+      suppressPtClick = false;
+      if (e.target.closest('.pt-head')) return;
+    }
+    const addGroupBtn = e.target.closest('[data-add-group]');
+    if (addGroupBtn) return addGroup();
+    const delGroupBtn = e.target.closest('[data-del-group]');
+    if (delGroupBtn) return askRemoveGroup(Number(delGroupBtn.dataset.delGroup));
     const x = e.target.closest('[data-remove]');
     if (x) return askRemove(x.dataset.remove);
     const ed = e.target.closest('[data-edit]');
@@ -789,7 +926,7 @@
     }
     const byId = new Map(members().map((m) => [m.id, m]));
     const parties = [];
-    for (let g = 1; g <= layout.groups; g++) for (let p = 1; p <= layout.parties; p++) parties.push([g, p]);
+    for (let g = 1; g <= state.groups; g++) for (let p = 1; p <= layout.parties; p++) parties.push([g, p]);
     const free = (g, p) => {
       for (let s = 1; s <= layout.size; s++) if (!state.slots[`${g}-${p}-${s}`]) return `${g}-${p}-${s}`;
       return null;
@@ -833,7 +970,7 @@
       .filter(([l, m]) => m || BUILTIN_LEADS.includes(l))
       .map(([l, m]) => `${l.emoji} ${l.label}: ${m ? m.name : 'chưa có'}`);
     if (leadLine.some((x) => !x.endsWith('chưa có'))) lines.push(leadLine.join(' · '));
-    for (let g = 1; g <= layout.groups; g++) {
+    for (let g = 1; g <= state.groups; g++) {
       const parts = [];
       for (let p = 1; p <= layout.parties; p++) {
         const names = [];
@@ -968,7 +1105,7 @@
 
     // header: title left, stats right
     const statItems = [
-      ['Đã xếp', `${placed.size}/${TOTAL}`],
+      ['Đã xếp', `${placed.size}/${totalSlots()}`],
       ['Chưa xếp', String(leftList.length)],
       ['Chưa giao NV', String(members().filter((m) => placed.has(m.id) && !taskOf(m)).length)],
     ];
@@ -1163,7 +1300,7 @@
     const innerW = right - P;
     const partW = (innerW - cardPad * 2 - colGap * (layout.parties - 1)) / layout.parties;
     const headH = 26;
-    for (let g = 1; g <= layout.groups; g++) {
+    for (let g = 1; g <= state.groups; g++) {
       const infos = [];
       let maxH = 0;
       for (let p = 1; p <= layout.parties; p++) {

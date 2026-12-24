@@ -60,12 +60,22 @@ describe('dominantColor', () => {
     assert.equal(m.get('HH'), '#f66251');
     assert.equal(m.get('TV'), '#f19dce');
     assert.equal(m.get('TY'), '#f6bc51');
-    assert.equal(assignDistinct([['A', ['#f66451']], ['B', ['#f66251']]]).get('B'), '#f66251', 'no distinct tone left: it keeps its own');
+  });
+  it('assignDistinct: two single-tone red icons still become clearly different colours', () => {
+    const m = assignDistinct([['A', ['#f66451']], ['B', ['#f66251']]]);
+    assert.equal(m.get('A'), '#f66451', 'the first keeps its own tone');
+    assert.notEqual(m.get('B'), '#f66251', 'the second is not left on the same red');
+    assert.ok(hueGap(hueOf(m.get('A')), hueOf(m.get('B'))) >= 30, `hues ${hueOf(m.get('A'))} / ${hueOf(m.get('B'))}`);
+    const live = assignDistinct([['Thiết Y', ['#f4bb52']], ['Tố Vấn', ['#f65451']], ['Huyết Hà', ['#f31619']], ['Thần Tương', ['#4371ee']], ['Toái Mộng', ['#6ad6dd']], ['Cửu Linh', ['#8a2cf4']], ['Long Ngâm', ['#63d6ac']], ['Huyền Cơ', ['#e3d563']]]);
+    const fills = [...live.values()];
+    for (let i = 0; i < fills.length; i++) for (let j = i + 1; j < fills.length; j++) assert.ok(hueGap(hueOf(fills[i]), hueOf(fills[j])) >= 30, `${fills[i]} / ${fills[j]}`);
   });
   it('classPalette: marks hold 2.6:1 on the paper, neighbouring hues differ in lightness, every class gets a fill', () => {
     const paper = '#eee6d2';
     const pal = classPalette([['Y', ['#f6bc51']], ['V', ['#f66451', '#f19dce']], ['H', ['#f66251']], ['T', ['#4575f5']], ['L', ['#9751f6']], ['C', ['#e6d761']]], paper);
     assert.equal(pal.size, 6);
+    const fills = [...pal.values()].map((v) => v.fill);
+    for (let i = 0; i < fills.length; i++) for (let j = i + 1; j < fills.length; j++) assert.ok(hueGap(hueOf(fills[i]), hueOf(fills[j])) >= 30, `${fills[i]} / ${fills[j]}`);
     for (const [, v] of pal) assert.ok(contrastOf(v.mark, paper) >= 2.55, v.mark);
     assert.notEqual(pal.get('V').mark, pal.get('H').mark);
     assert.ok(contrastOf(markTone('#e6d761', paper), paper) >= 2.55, 'a pale yellow still gets a readable mark');

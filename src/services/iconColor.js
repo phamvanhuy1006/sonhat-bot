@@ -3,9 +3,10 @@
 // the strongest hue bin wins and its average is normalised so it reads on the dark UI.
 
 // Collision rule (classPalette -> assignDistinct): the icon is the standard, so each class takes its strongest tone. If another class already
-// holds a hue within 24 degrees AND a similar lightness (< 0.12), it takes its next tone: the next hue-distinct bin of its icon, or the
-// "pastel wash" of an icon that is mostly white (a pale pink wash becomes a rose, hue nudged 28 degrees). Classes with fewer tones choose
-// first, so a class that only has red keeps it. Marks (bars, rims, dots) are then darkened to hold 2.6:1 on the paper, and neighbouring
+// holds a hue within 30 degrees (even a slightly lighter/darker one), it takes its next tone: the next hue-distinct bin of its icon, or the
+// "pastel wash" of an icon that is mostly white (a pale pink wash becomes a rose, hue nudged 28 degrees). A class with no distinct tone left
+// gets a vivid hue-shifted version of its strongest tone, so two single-tone red icons still read as separate classes. Classes with fewer tones
+// choose first, so a class that only has red keeps it. Marks (bars, rims, dots) are then darkened to hold 2.6:1 on the paper, and neighbouring
 // hues get a lightness step so colour-blind readers can tell them apart; the icon, the 2-letter tag and the name always carry identity too.
 const BINS = 30; // 12 degrees each
 
@@ -130,19 +131,35 @@ const hueGap = (a, b) => {
 };
 
 // Collision-aware colours for a set of classes. items: [[key, [hex, ...]]] (the guild's class order), each list the icon's tones strongest
-// first. A class takes its strongest tone unless a class already holds a hue within `minGap` degrees AND a similar lightness; then it takes
-// its next distinct tone (an icon that is mostly white with a pink wash gives a rose). No distinct tone left: the strongest stays.
+// first. A class takes its strongest tone unless another class already holds a hue within `minGap` degrees; then it takes its next distinct
+// tone (an icon that is mostly white with a pink wash gives a rose). No distinct tone left: its strongest hue is rotated away by `minGap`
+// steps until it no longer clashes, keeping it saturated and bright so it still stands out.
 // -> Map key -> hex (classes without any tone are absent).
-function assignDistinct(items, minGap = 24) {
+function assignDistinct(items, minGap = 30) {
   const chosen = new Map();
   const used = [];
   // classes with the fewest tones choose first (a class that only has red keeps it; the one with a spare tone moves over)
   const order = items.map((it, i) => [it, i]).filter(([it]) => it[1] && it[1].length).sort((x, y) => x[0][1].length - y[0][1].length || x[1] - y[1]);
-  const apart = (hex) => used.every((u) => hueGap(hueOf(hex), u.hue) >= minGap || Math.abs(lightOf(hex) - u.light) >= 0.12);
+  const apart = (hex) => used.every((u) => hueGap(hueOf(hex), u) >= minGap);
+  const shifted = (hex, delta) => {
+    const n = parseInt(hex.slice(1), 16);
+    const [h, s, l] = rgbToHsl((n >> 16) & 255, (n >> 8) & 255, n & 255);
+    return hslToHex((h + delta + 360) % 360, Math.min(0.95, Math.max(0.75, s)), Math.min(0.64, Math.max(0.54, l)));
+  };
+  const distinct = (hex) => {
+    if (apart(hex)) return hex;
+    for (let step = 1; step <= 8; step++) {
+      for (const sign of [-1, 1]) {
+        const candidate = shifted(hex, sign * step * minGap);
+        if (apart(candidate)) return candidate;
+      }
+    }
+    return shifted(hex, minGap);
+  };
   for (const [[key, list]] of order) {
-    const pick = list.find(apart) || list[0];
+    const pick = distinct(list.find(apart) || list[0]);
     chosen.set(key, pick);
-    used.push({ hue: hueOf(pick), light: lightOf(pick) });
+    used.push(hueOf(pick));
   }
   return chosen;
 }

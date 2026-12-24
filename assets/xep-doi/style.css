@@ -126,10 +126,10 @@ button { font: inherit; color: inherit; }
   display: flex; align-items: center; gap: 8px;
   min-height: 44px; width: 100%;
   padding: 6px 8px 6px 6px;
-  border: 1px solid color-mix(in srgb, var(--c) 55%, #fff);
-  border-left: 4px solid var(--c);
+  border: 1px solid color-mix(in srgb, var(--c) 65%, #fff);
+  border-left: 5px solid var(--c);
   border-radius: var(--r-sm);
-  background: color-mix(in srgb, var(--c) 18%, #fff);
+  background: color-mix(in srgb, var(--c) 26%, #fff);
   color: var(--ink); /* a slot's placeholder grey must not leak into the name */
   cursor: grab; user-select: none; touch-action: none;
   text-align: left;
@@ -162,12 +162,12 @@ button { font: inherit; color: inherit; }
   --c: #999;
   display: inline-flex; align-items: center; gap: 5px;
   min-height: 32px; padding: 0 10px 0 6px;
-  border: 1px solid var(--line); border-radius: 99px; background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--c) 45%, var(--line)); border-radius: 99px; background: color-mix(in srgb, var(--c) 10%, var(--surface));
   font-size: 12px; cursor: pointer;
   transition: background-color 120ms, border-color 120ms;
 }
 .chip img { width: 22px; height: 22px; padding: 2px; border-radius: 50%; background: #2b2d31; }
-.chip[aria-pressed="true"] { background: color-mix(in srgb, var(--c) 22%, #fff); border-color: var(--c); font-weight: 650; }
+.chip[aria-pressed="true"] { background: color-mix(in srgb, var(--c) 30%, #fff); border-color: var(--c); box-shadow: inset 0 0 0 1px var(--c); font-weight: 650; }
 .pool-list { list-style: none; margin: 0; padding: 10px 14px; display: grid; gap: 6px; overflow-y: auto; flex: 1; min-height: 120px; }
 .pool-list.over { background: var(--sunk); }
 .pool-empty { color: var(--muted); font-size: 13px; text-align: center; padding: 20px 0; }

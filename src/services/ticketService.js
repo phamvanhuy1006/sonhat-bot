@@ -2,15 +2,38 @@
 const db = require('../db');
 
 const KINDS = {
-  reward: { key: 'reward', label: 'Nhận thưởng', emoji: '🎁', slug: 'nhan-thuong', request: 'phần thưởng cần nhận', doneNotice: 'đã nhận xong thưởng', staffLabel: 'Nhân viên nhận thưởng' },
-  sponsor: { key: 'sponsor', label: 'Tài trợ', emoji: '🤝', slug: 'tai-tro', request: 'nội dung tài trợ', doneNotice: 'đã nhận xong tài trợ', staffLabel: 'Nhân viên tài trợ' },
-  support: { key: 'support', label: 'Hỗ trợ', emoji: '💬', slug: 'ho-tro', request: 'yêu cầu hỗ trợ', doneNotice: 'đã được hỗ trợ xong', staffLabel: 'Nhân viên hỗ trợ' },
+  reward: {
+    key: 'reward', label: 'Nhận thưởng', emoji: '🎁', slug: 'nhan-thuong', request: 'phần thưởng cần nhận', doneNotice: 'đã nhận xong thưởng', staffLabel: 'Nhân viên nhận thưởng',
+    confirmLabel: '✅ Đã nhận được', confirmedStatus: '🟢 Người tạo đã xác nhận nhận được', confirmedAtLabel: '✅ Xác nhận nhận được lúc',
+    confirmedHint: '✅ Người tạo đã xác nhận nhận được — nhân viên có thể đóng ticket.', pendingHint: '-# Sau khi nhận xong, người tạo bấm **Đã nhận được** để nhân viên biết và đóng ticket.',
+  },
+  sponsor: {
+    key: 'sponsor', label: 'Tài trợ', emoji: '🤝', slug: 'tai-tro', request: 'số tiền muốn tài trợ', doneNotice: 'đã hỗ trợ', staffLabel: 'Nhân viên tiếp nhận tài trợ',
+    confirmLabel: '✅ Đã tài trợ xong', confirmedStatus: '🟢 Người tạo đã xác nhận đã tài trợ', confirmedAtLabel: '✅ Xác nhận đã tài trợ lúc',
+    confirmedHint: '✅ Người tạo đã xác nhận đã tài trợ — nhân viên có thể đóng ticket.', pendingHint: '-# Sau khi tài trợ xong, người tạo bấm **Đã tài trợ xong** để nhân viên biết và đóng ticket.',
+  },
+  support: {
+    key: 'support', label: 'Hỗ trợ', emoji: '💬', slug: 'ho-tro', request: 'yêu cầu hỗ trợ', doneNotice: 'đã được hỗ trợ xong', staffLabel: 'Nhân viên hỗ trợ',
+    confirmLabel: '✅ Đã được hỗ trợ xong', confirmedStatus: '🟢 Người tạo đã xác nhận đã được hỗ trợ', confirmedAtLabel: '✅ Xác nhận đã được hỗ trợ lúc',
+    confirmedHint: '✅ Người tạo đã xác nhận đã được hỗ trợ — nhân viên có thể đóng ticket.', pendingHint: '-# Sau khi được hỗ trợ xong, người tạo bấm **Đã được hỗ trợ xong** để nhân viên biết và đóng ticket.',
+  },
 };
 
 const isKind = (kind) => typeof kind === 'string' && Object.prototype.hasOwnProperty.call(KINDS, kind);
 const formatNo = (no) => `#${String(no).padStart(4, '0')}`;
 const channelName = (kind, no) => `${KINDS[kind].slug}-${String(no).padStart(4, '0')}`;
 const archiveName = (kind, no) => `archive-${KINDS[kind].slug}-${String(no).padStart(4, '0')}`;
+const formatVnd = (vnd) => `${String(Math.trunc(Number(vnd) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, '.')} VND`;
+
+// Accepts "100000", "100.000", "100,000 VND", "100000đ". Returns a positive whole number of VND or null.
+function parseVnd(raw) {
+  const text = String(raw ?? '').trim();
+  if (!text) return null;
+  const cleaned = text.replace(/\s*(?:vnd|vnđ|đ|d)\s*$/i, '').replace(/[\s.,]/g, '');
+  if (!/^\d+$/.test(cleaned)) return null;
+  const n = Number(cleaned);
+  return Number.isSafeInteger(n) && n > 0 && n <= 2147483647 ? n : null;
+}
 
 // Roles that can read/answer/close tickets: the dedicated staff roles plus the guild's admin roles (deduped, in that order).
 function staffRoleIds(config) {
@@ -31,12 +54,13 @@ function rowToTicket(row) {
     creatorId: row.creator_id,
     createdAt: row.created_at,
     confirmedAt: row.confirmed_at,
+    amountVnd: row.amount_vnd == null ? null : Number(row.amount_vnd),
     closedAt: row.closed_at,
     closedBy: row.closed_by,
   };
 }
 
-const SELECT = 'select id, guild_id, no, kind, status, channel_id, message_id, creator_id, created_at, confirmed_at, closed_at, closed_by from tickets';
+const SELECT = 'select id, guild_id, no, kind, status, channel_id, message_id, creator_id, created_at, confirmed_at, amount_vnd, closed_at, closed_by from tickets';
 
 async function get(guildId, id) {
   return rowToTicket(await db.one(`${SELECT} where guild_id = $1 and id = $2`, [guildId, id]));
@@ -74,12 +98,12 @@ async function confirmTicket(guildId, id, creatorId) {
 }
 
 // open -> closed only once; null when it was already closed (or gone).
-async function closeTicket(guildId, id, closedBy) {
+async function closeTicket(guildId, id, closedBy, amountVnd = null) {
   const row = await db.one(
-    `update tickets set status = 'closed', closed_at = now(), closed_by = $3
+    `update tickets set status = 'closed', closed_at = now(), closed_by = $3, amount_vnd = coalesce($4::int, amount_vnd)
       where guild_id = $1 and id = $2 and status = 'open'
       returning id`,
-    [guildId, id, closedBy || null]
+    [guildId, id, closedBy || null, amountVnd == null ? null : amountVnd]
   );
   return row ? get(guildId, row.id) : null;
 }
@@ -95,6 +119,8 @@ module.exports = {
   formatNo,
   channelName,
   archiveName,
+  formatVnd,
+  parseVnd,
   staffRoleIds,
   rowToTicket,
   get,

@@ -2,13 +2,13 @@
 //   ticket:new:<kind>       member opens a private ticket channel (gated by the 🎁 Ticket feature)
 //   ticket:confirm:<id>     the ticket creator confirms they received it
 //   ticket:say:<id>         staff opens the anonymous reply modal (ticket:sayModal:<id> submits it)
-//   ticket:close:<id>       staff closes the ticket: hides it from the creator, archives it, announces in the announce channel
+//   ticket:close:<id>       staff closes reward/support tickets; sponsor tickets open ticket:closeModal:<id> (asks the amount received)
 const { ChannelType, OverwriteType, PermissionFlagsBits, MessageFlags } = require('discord.js');
 const db = require('../../db');
 const tickets = require('../../services/ticketService');
-const { KINDS, isKind, formatNo, channelName, archiveName, staffRoleIds } = tickets;
+const { KINDS, isKind, formatNo, channelName, archiveName, staffRoleIds, formatVnd, parseVnd } = tickets;
 const { getConfigOrDefault } = require('../../services/guildConfigService');
-const { buildTicketChannelPanel, buildSayModal } = require('../ui/tickets');
+const { buildTicketChannelPanel, buildSayModal, buildCloseModal } = require('../ui/tickets');
 const { v2Create } = require('../ui/common');
 const { isAdmin, memberRoleIds } = require('../permissions');
 const { NO_PERMISSION, eph } = require('./common');
@@ -100,7 +100,7 @@ async function onNew(interaction, kind) {
 async function onConfirm(interaction, id) {
   const ticket = ID_RE.test(id) ? await tickets.get(interaction.guildId, id) : null;
   if (!ticket) return interaction.reply(eph('❌ Ticket không tồn tại.'));
-  if (interaction.user.id !== ticket.creatorId) return interaction.reply(eph('⛔ Chỉ người tạo ticket mới bấm xác nhận nhận được.'));
+  if (interaction.user.id !== ticket.creatorId) return interaction.reply(eph('⛔ Chỉ người tạo ticket mới bấm xác nhận.'));
   if (ticket.status !== 'open') return interaction.reply(eph(`🔒 Ticket ${formatNo(ticket.no)} đã đóng.`));
   await interaction.deferUpdate();
   const updated = await tickets.confirmTicket(interaction.guildId, id, interaction.user.id);
@@ -148,19 +148,9 @@ async function onSaySubmit(interaction, id) {
   return fail(interaction, `✅ Đã gửi ẩn danh vào ticket ${formatNo(ticket.no)}.`);
 }
 
-async function onClose(interaction, id) {
-  const config = (await getConfigOrDefault(interaction.guildId)) || {};
-  if (!isTicketStaff(interaction, config)) return interaction.reply(eph(NO_PERMISSION));
-  const found = ID_RE.test(id) ? await tickets.get(interaction.guildId, id) : null;
-  if (!found) return interaction.reply(eph('❌ Ticket không tồn tại.'));
-  if (found.status !== 'open') return interaction.reply(eph(`🔒 Ticket ${formatNo(found.no)} đã đóng.`));
-  await interaction.deferUpdate();
-  const closed = await tickets.closeTicket(interaction.guildId, id, interaction.user.id);
-  if (!closed) {
-    const current = await tickets.get(interaction.guildId, id);
-    if (current) await interaction.editReply(buildTicketChannelPanel(current));
-    return interaction.followUp(eph(`🔒 Ticket ${formatNo(found.no)} đã được đóng.`));
-  }
+async function closeCore(interaction, config, found, amountVnd) {
+  const closed = await tickets.closeTicket(interaction.guildId, found.id, interaction.user.id, amountVnd);
+  if (!closed) return { alreadyClosed: true, current: await tickets.get(interaction.guildId, found.id) };
 
   const warnings = [];
   const guild = interaction.guild;
@@ -221,7 +211,11 @@ async function onClose(interaction, id) {
   if (config.announceChannelId) {
     try {
       const announce = await interaction.client.channels.fetch(config.announceChannelId);
-      await announce.send({ content: `<@${closed.creatorId}> ${KINDS[closed.kind].doneNotice}`, allowedMentions: { users: [closed.creatorId], parse: [] } });
+      const k = KINDS[closed.kind] || KINDS.support;
+      const notice = closed.kind === 'sponsor' && closed.amountVnd
+        ? `<@${closed.creatorId}> ${k.doneNotice} ${formatVnd(closed.amountVnd)}`
+        : `<@${closed.creatorId}> ${k.doneNotice}`;
+      await announce.send({ content: notice, allowedMentions: { users: [closed.creatorId], parse: [] } });
       notified = 'sent';
     } catch (err) {
       notified = 'failed';
@@ -229,19 +223,61 @@ async function onClose(interaction, id) {
       logEvent('ticket', 'notice_failed', { ...ixCtx(interaction), no: closed.no, channel: config.announceChannelId, err });
     }
   }
-  logEvent('ticket', 'closed', { ...ixCtx(interaction), no: closed.no, kind: closed.kind, channel: closed.channelId, notified });
+  logEvent('ticket', 'closed', { ...ixCtx(interaction), no: closed.no, kind: closed.kind, channel: closed.channelId, notified, amountVnd: closed.amountVnd || undefined });
+  return { closed, channel, warnings, notified };
+}
+
+async function onClose(interaction, id) {
+  const config = (await getConfigOrDefault(interaction.guildId)) || {};
+  if (!isTicketStaff(interaction, config)) return interaction.reply(eph(NO_PERMISSION));
+  const found = ID_RE.test(id) ? await tickets.get(interaction.guildId, id) : null;
+  if (!found) return interaction.reply(eph('❌ Ticket không tồn tại.'));
+  if (found.status !== 'open') return interaction.reply(eph(`🔒 Ticket ${formatNo(found.no)} đã đóng.`));
+  if (found.kind === 'sponsor') return interaction.showModal(buildCloseModal(found));
+  await interaction.deferUpdate();
+  const res = await closeCore(interaction, config, found, null);
+  if (res.alreadyClosed) {
+    if (res.current) await interaction.editReply(buildTicketChannelPanel(res.current));
+    return interaction.followUp(eph(`🔒 Ticket ${formatNo(found.no)} đã được đóng.`));
+  }
   try {
-    await interaction.editReply(buildTicketChannelPanel(closed));
+    await interaction.editReply(buildTicketChannelPanel(res.closed));
   } catch (err) {
     console.error('[ticket] panel after close:', err.message);
   }
-  if (warnings.length) {
+  if (res.warnings.length) {
     try {
-      await interaction.followUp(eph(`⚠️ Đã đóng ticket ${formatNo(closed.no)} nhưng:\n- ${warnings.join('\n- ')}`, { allowedMentions: NO_MENTIONS }));
+      await interaction.followUp(eph(`⚠️ Đã đóng ticket ${formatNo(res.closed.no)} nhưng:\n- ${res.warnings.join('\n- ')}`, { allowedMentions: NO_MENTIONS }));
     } catch (err) {
       console.error('[ticket] close warning:', err.message);
     }
   }
+}
+
+async function onCloseSubmit(interaction, id) {
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  const config = (await getConfigOrDefault(interaction.guildId)) || {};
+  if (!isTicketStaff(interaction, config)) return fail(interaction, NO_PERMISSION);
+  const found = ID_RE.test(id) ? await tickets.get(interaction.guildId, id) : null;
+  if (!found) return fail(interaction, '❌ Ticket không tồn tại.');
+  if (found.status !== 'open') return fail(interaction, `🔒 Ticket ${formatNo(found.no)} đã đóng.`);
+  if (found.kind !== 'sponsor') return fail(interaction, '❌ Ticket này không phải ticket tài trợ.');
+  const raw = interaction.fields && typeof interaction.fields.getTextInputValue === 'function' ? interaction.fields.getTextInputValue('amount') : '';
+  const amount = parseVnd(raw);
+  if (!amount) return fail(interaction, '⚠️ Số tiền không hợp lệ. Nhập số VND, ví dụ 100000.');
+  const res = await closeCore(interaction, config, found, amount);
+  if (res.alreadyClosed) return fail(interaction, `🔒 Ticket ${formatNo(found.no)} đã được đóng.`);
+  const warnings = [...res.warnings];
+  if (res.channel && res.closed.messageId) {
+    try {
+      await res.channel.messages.edit(res.closed.messageId, buildTicketChannelPanel(res.closed));
+    } catch (err) {
+      warnings.push('Không cập nhật được bảng ticket trong kênh.');
+      console.error('[ticket] panel after close:', err.message);
+    }
+  }
+  if (warnings.length) return fail(interaction, `⚠️ Đã đóng ticket ${formatNo(res.closed.no)} nhưng:\n- ${warnings.join('\n- ')}`);
+  return fail(interaction, `✅ Đã đóng ticket ${formatNo(res.closed.no)}${res.notified === 'sent' ? ' và đã gửi thông báo' : ''}.`);
 }
 
 async function handle(interaction, parts) {
@@ -258,6 +294,8 @@ async function handle(interaction, parts) {
       return onSaySubmit(interaction, id);
     case 'close':
       return onClose(interaction, id);
+    case 'closeModal':
+      return onCloseSubmit(interaction, id);
     default:
       return undefined;
   }

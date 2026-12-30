@@ -9,7 +9,7 @@ const guildConfigService = require('../src/services/guildConfigService');
 const { clearConfigCache, defaultConfig, updateConfig } = guildConfigService;
 const { NEW_GUILD_DEFAULTS } = require('../src/services/features');
 const tickets = require('../src/services/ticketService');
-const { buildTicketBoard, buildTicketChannelPanel, buildSayModal } = require('../src/bot/ui/tickets');
+const { buildTicketBoard, buildTicketChannelPanel, buildSayModal, buildCloseModal } = require('../src/bot/ui/tickets');
 const { buildSetupView } = require('../src/bot/ui/panel');
 const handler = require('../src/bot/interactions/tickets');
 const { isTicketStaff } = handler;
@@ -188,6 +188,17 @@ describe('ticket service', () => {
     assert.equal(tickets.channelName('sponsor', 7), 'tai-tro-0007');
     assert.equal(tickets.channelName('support', 7), 'ho-tro-0007');
     assert.equal(tickets.archiveName('reward', 7), 'archive-nhan-thuong-0007');
+    assert.equal(tickets.formatVnd(100000), '100.000 VND');
+    assert.equal(tickets.formatVnd(1234567), '1.234.567 VND');
+    assert.equal(tickets.parseVnd('100000'), 100000);
+    assert.equal(tickets.parseVnd('100.000'), 100000);
+    assert.equal(tickets.parseVnd(' 100,000 VND '), 100000);
+    assert.equal(tickets.parseVnd('100000đ'), 100000);
+    assert.equal(tickets.parseVnd('abc'), null);
+    assert.equal(tickets.parseVnd('0'), null);
+    assert.equal(tickets.parseVnd(''), null);
+    assert.equal(tickets.KINDS.sponsor.doneNotice, 'đã hỗ trợ');
+    assert.equal(tickets.KINDS.sponsor.staffLabel, 'Nhân viên tiếp nhận tài trợ');
     assert.deepEqual(tickets.staffRoleIds({ ticketStaffRoleIds: ['r-b', 'r-a', 'r-b'], adminRoleIds: ['r-a', 'r-c'] }), ['r-b', 'r-a', 'r-c']);
     assert.deepEqual(tickets.staffRoleIds({}), []);
     assert.deepEqual(tickets.staffRoleIds(null), []);
@@ -221,8 +232,9 @@ describe('ticket service', () => {
     assert.ok(confirmed.confirmedAt);
     const again = await tickets.confirmTicket(G, t.id, CREATOR);
     assert.equal(new Date(again.confirmedAt).getTime(), new Date(confirmed.confirmedAt).getTime());
-    const closed = await tickets.closeTicket(G, t.id, ADMIN);
+    const closed = await tickets.closeTicket(G, t.id, ADMIN, 250000);
     assert.equal(closed.status, 'closed');
+    assert.equal(closed.amountVnd, 250000);
     assert.equal(closed.closedBy, ADMIN);
     assert.ok(closed.closedAt);
     assert.equal(await tickets.closeTicket(G, t.id, ADMIN), null, 'closing twice is a no-op');
@@ -234,7 +246,7 @@ describe('ticket service', () => {
   it('schema: the tickets table, its indexes and guilds.ticket_seq exist; re-running ensureSchema is safe', async () => {
     assert.equal(await db.ensureSchema(), false);
     const cols = (await db.q("select column_name from information_schema.columns where table_name = 'tickets'")).map((r) => r.column_name);
-    for (const name of ['id', 'guild_id', 'no', 'kind', 'status', 'channel_id', 'message_id', 'creator_id', 'created_at', 'confirmed_at', 'closed_at', 'closed_by']) assert.ok(cols.includes(name), name);
+    for (const name of ['id', 'guild_id', 'no', 'kind', 'status', 'channel_id', 'message_id', 'creator_id', 'created_at', 'confirmed_at', 'amount_vnd', 'closed_at', 'closed_by']) assert.ok(cols.includes(name), name);
     const gcols = (await db.q("select column_name from information_schema.columns where table_name = 'guilds'")).map((r) => r.column_name);
     assert.ok(gcols.includes('ticket_seq'));
     const idx = (await db.q("select indexname from pg_indexes where tablename = 'tickets'")).map((r) => r.indexname);
@@ -249,7 +261,7 @@ describe('ticket UI', () => {
     const v2 = assertV2Message(buildTicketBoard());
     assert.match(v2.text, /HƯỚNG DẪN/);
     assert.match(v2.text, /Bạn muốn nhận thưởng, vui lòng nhấn \*\*Nhận thưởng\*\*/);
-    assert.match(v2.text, /Bạn muốn tài trợ, vui lòng nhấn \*\*Tài trợ\*\*/);
+    assert.match(v2.text, /Bạn muốn tài trợ cho bang, vui lòng nhấn \*\*Tài trợ\*\*/);
     assert.match(v2.text, /Nếu cần hỗ trợ vui lòng nhấn \*\*Hỗ trợ\*\*/);
     assert.match(v2.text, /LƯU Ý QUAN TRỌNG/);
     assert.match(v2.text, /Chỉ tạo ticket khi thật sự cần thiết/);
@@ -278,6 +290,16 @@ describe('ticket UI', () => {
     assert.equal(closed.buttons.length, 0, 'no active buttons on an archived ticket');
     assert.match(closed.text, /Ticket đã đóng/);
     assert.match(closed.text, /Đóng lúc/);
+
+    const sponsor = { id: '0123456789abcdef01234567', no: 2, kind: 'sponsor', status: 'open', creatorId: CREATOR, createdAt: new Date('2026-12-30T10:00:00Z') };
+    const spOpen = assertV2Message(buildTicketChannelPanel(sponsor));
+    assert.match(spOpen.text, /ID game \+ tên nhân vật \(ING\) \+ số tiền muốn tài trợ/);
+    assert.equal(spOpen.buttons.find((b) => b.custom_id.startsWith('ticket:confirm')).label, '✅ Đã tài trợ xong');
+    const spConfirmed = assertV2Message(buildTicketChannelPanel({ ...sponsor, confirmedAt: new Date('2026-12-30T10:05:00Z') }));
+    assert.match(spConfirmed.text, /Người tạo đã xác nhận đã tài trợ/);
+    assert.match(spConfirmed.text, /Xác nhận đã tài trợ lúc/);
+    const spClosed = assertV2Message(buildTicketChannelPanel({ ...sponsor, status: 'closed', amountVnd: 100000, closedAt: new Date('2026-12-30T10:10:00Z'), closedBy: STAFF }));
+    assert.match(spClosed.text, /Đã tài trợ: 100\.000 VND/);
   });
 
   it('the anonymous reply modal is valid and names no manager', () => {
@@ -290,6 +312,21 @@ describe('ticket UI', () => {
     assert.equal(m.components[0].component.max_length, 1500);
     assert.match(m.components[0].description, /Nhân viên hỗ trợ/);
     assert.match(m.components[0].description, /không thấy tên quản lý/);
+
+    const sp = assertModal(buildSayModal({ ...t, kind: 'sponsor' }));
+    assert.match(sp.components[0].description, /Nhân viên tiếp nhận tài trợ/);
+  });
+
+  it('the sponsor close modal asks for the amount the staff received', () => {
+    const t = { id: '0123456789abcdef01234567', no: 2, kind: 'sponsor', status: 'open', creatorId: CREATOR, createdAt: new Date() };
+    const m = assertModal(buildCloseModal(t));
+    assert.equal(m.custom_id, `ticket:closeModal:${t.id}`);
+    assert.equal(m.title, 'Đóng ticket #0002 · Tài trợ');
+    assert.equal(m.components[0].label, 'Số tiền đã nhận (VND)');
+    assert.equal(m.components[0].component.custom_id, 'amount');
+    assert.equal(m.components[0].component.style, TextInputStyle.Short);
+    assert.equal(m.components[0].component.required, true);
+    assert.equal(m.components[0].component.max_length, 15);
   });
 });
 
@@ -477,7 +514,7 @@ describe('creator confirm (ticket:confirm)', () => {
     const other = interaction(w, { id: RANDOM });
     await handler.handle(other.i, ['ticket', 'confirm', t.id]);
     assert.equal(other.log.replies.length, 1);
-    assert.equal(other.log.replies[0].content, '⛔ Chỉ người tạo ticket mới bấm xác nhận nhận được.');
+    assert.equal(other.log.replies[0].content, '⛔ Chỉ người tạo ticket mới bấm xác nhận.');
     assert.equal(other.log.replies[0].flags, 64);
     assert.equal((await tickets.get(G, t.id)).confirmedAt, null);
 
@@ -674,6 +711,62 @@ describe('closing a ticket (ticket:close)', () => {
     assert.match(log.follows[0].content, /Quản lý kênh/);
     assert.equal(announce.sent.length, 1);
     assert.equal(assertV2Message(log.edits.at(-1)).buttons.length, 0);
+  });
+
+  it('closing a sponsor ticket asks for the amount, announces "@creator đã hỗ trợ ... VND" and records it', async () => {
+    await seed();
+    const w = world();
+    const ticketChannel = w.addChannel('chan-ticket');
+    const announce = w.addChannel('c-announce');
+    const t = await openTicket({ kind: 'sponsor' });
+
+    const random = interaction(w, { id: RANDOM });
+    await handler.handle(random.i, ['ticket', 'close', t.id]);
+    assert.equal(random.log.replies[0].content, NO_PERMISSION);
+    assert.equal(random.log.modals.length, 0);
+
+    const button = interaction(w, { id: STAFF, roles: ['r-staff'] });
+    await handler.handle(button.i, ['ticket', 'close', t.id]);
+    assert.equal(button.log.modals.length, 1);
+    assert.equal(button.log.deferred.length, 0, 'the button only opens the modal');
+    const m = assertModal(button.log.modals[0]);
+    assert.equal(m.custom_id, `ticket:closeModal:${t.id}`);
+    assert.equal((await tickets.get(G, t.id)).status, 'open');
+
+    const fields = { getTextInputValue: (id) => (id === 'amount' ? '100.000' : '') };
+    const submit = interaction(w, { id: STAFF, roles: ['r-staff'], fields });
+    await handler.handle(submit.i, ['ticket', 'closeModal', t.id]);
+    assert.equal(submit.log.deferred.length, 1);
+    assert.equal(submit.log.deferred[0].flags, 64);
+    const closed = await tickets.get(G, t.id);
+    assert.equal(closed.status, 'closed');
+    assert.equal(closed.amountVnd, 100000);
+    assert.equal(announce.sent.length, 1);
+    assert.equal(announce.sent[0].content, `<@${CREATOR}> đã hỗ trợ 100.000 VND`);
+    assert.deepEqual(announce.sent[0].allowedMentions, { users: [CREATOR], parse: [] });
+    assert.equal(ticketChannel.edited.length, 1);
+    assert.equal(ticketChannel.edited[0][0], 'msg-panel');
+    assert.match(assertV2Message(ticketChannel.edited[0][1]).text, /Đã tài trợ: 100\.000 VND/);
+    assert.match(submit.log.edits.at(-1).content, /Đã đóng ticket #0001 và đã gửi thông báo/);
+  });
+
+  it('sponsor close rejects a non-staff submit and an invalid amount without closing', async () => {
+    await seed();
+    const w = world();
+    w.addChannel('chan-ticket');
+    const announce = w.addChannel('c-announce');
+    const t = await openTicket({ kind: 'sponsor' });
+    const fields = { getTextInputValue: () => '100000' };
+    const random = interaction(w, { id: RANDOM, fields });
+    await handler.handle(random.i, ['ticket', 'closeModal', t.id]);
+    assert.equal(random.log.edits.at(-1).content, NO_PERMISSION);
+    assert.equal((await tickets.get(G, t.id)).status, 'open');
+
+    const bad = interaction(w, { id: STAFF, roles: ['r-staff'], fields: { getTextInputValue: () => 'không phải số' } });
+    await handler.handle(bad.i, ['ticket', 'closeModal', t.id]);
+    assert.match(bad.log.edits.at(-1).content, /Số tiền không hợp lệ/);
+    assert.equal((await tickets.get(G, t.id)).status, 'open');
+    assert.equal(announce.sent.length, 0);
   });
 });
 

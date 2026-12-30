@@ -257,7 +257,8 @@ create table tickets (
   message_id        text,
   creator_id        text not null,              -- the member who opened the ticket
   created_at        timestamptz not null default now(),
-  confirmed_at      timestamptz,                -- the creator pressed "Đã nhận được"
+  confirmed_at      timestamptz,                -- the creator pressed their confirm button
+  amount_vnd        integer,                    -- sponsor tickets: the amount the staff received, in VND
   closed_at         timestamptz,
   closed_by         text,                       -- the manager who closed it (audit only, never shown in public)
   unique (guild_id, no)

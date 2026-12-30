@@ -4,7 +4,7 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, ContainerBuilder, ModalBuilder, LabelBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
 const { textDisplay, separator, v2Payload } = require('./common');
 const { discordTs } = require('../../utils/time');
-const { KINDS, formatNo } = require('../../services/ticketService');
+const { KINDS, formatNo, formatVnd } = require('../../services/ticketService');
 
 const BOARD_COLOR = 0x5865f2;
 const OPEN_COLOR = 0x2ecc71;
@@ -24,7 +24,7 @@ function buildTicketBoard() {
           '### 🎁 Kênh hỗ trợ & nhận thưởng',
           'ℹ️ **HƯỚNG DẪN**',
           '> Bạn muốn nhận thưởng, vui lòng nhấn **Nhận thưởng**',
-          '> Bạn muốn tài trợ, vui lòng nhấn **Tài trợ**',
+          '> Bạn muốn tài trợ cho bang, vui lòng nhấn **Tài trợ**',
           '> Nếu cần hỗ trợ vui lòng nhấn **Hỗ trợ**',
         ].join('\n')
       )
@@ -55,14 +55,15 @@ function buildTicketChannelPanel(ticket) {
   const k = KINDS[ticket.kind] || KINDS.support;
   const closed = ticket.status === 'closed';
   const confirmed = Boolean(ticket.confirmedAt);
-  const status = closed ? '🔒 Đã đóng' : confirmed ? '🟢 Người tạo đã xác nhận nhận được' : '🟡 Đang mở';
+  const status = closed ? '🔒 Đã đóng' : confirmed ? k.confirmedStatus : '🟡 Đang mở';
   const lines = [
     `### ${k.emoji} Ticket ${formatNo(ticket.no)} · ${k.label}`,
     `👤 Người tạo: <@${ticket.creatorId}>`,
     `🕒 Mở lúc: ${ts(ticket.createdAt)}`,
     `📌 Trạng thái: ${status}`,
   ];
-  if (confirmed) lines.push(`✅ Xác nhận nhận được lúc: ${ts(ticket.confirmedAt)}`);
+  if (confirmed) lines.push(`${k.confirmedAtLabel}: ${ts(ticket.confirmedAt)}`);
+  if (closed && ticket.amountVnd) lines.push(`💰 Đã tài trợ: ${formatVnd(ticket.amountVnd)}`);
   if (closed) {
     if (ticket.closedAt) lines.push(`🔒 Đóng lúc: ${ts(ticket.closedAt)}${ticket.closedBy ? ` bởi <@${ticket.closedBy}>` : ''}`);
     lines.push('');
@@ -70,9 +71,8 @@ function buildTicketChannelPanel(ticket) {
     if (ticket.channelId) lines.push(`#${k.emoji} Ticket ${formatNo(ticket.no)} đã đóng.`);
   } else {
     lines.push('');
-    lines.push(`👉 Hãy gửi **ID game + tên nhân vật (ING) + ${k.request}** tại kênh này. Nhân viên sẽ phản hồi và chuyển ngay trong kênh.`);
-    if (confirmed) lines.push('✅ Người tạo đã xác nhận nhận được — nhân viên có thể đóng ticket.');
-    else lines.push('-# Sau khi nhận xong, người tạo bấm **Đã nhận được** để nhân viên biết và đóng ticket.');
+    lines.push(`👉 Hãy gửi **ID game + tên nhân vật (ING) + ${k.request}** tại kênh này. Nhân viên sẽ phản hồi tại kênh này.`);
+    lines.push(confirmed ? k.confirmedHint : k.pendingHint);
   }
   const container = new ContainerBuilder()
     .setAccentColor(closed ? CLOSED_COLOR : confirmed ? CONFIRMED_COLOR : OPEN_COLOR)
@@ -80,7 +80,7 @@ function buildTicketChannelPanel(ticket) {
   if (!closed) {
     container.addActionRowComponents(
       new ActionRowBuilder().addComponents(
-        button(`ticket:confirm:${ticket.id}`, '✅ Đã nhận được', ButtonStyle.Success, confirmed),
+        button(`ticket:confirm:${ticket.id}`, k.confirmLabel, ButtonStyle.Success, confirmed),
         button(`ticket:say:${ticket.id}`, '💬 Nhắn ẩn danh', ButtonStyle.Secondary),
         button(`ticket:close:${ticket.id}`, `🔒 Đóng ticket ${formatNo(ticket.no)}`, ButtonStyle.Danger)
       )
@@ -103,4 +103,20 @@ function buildSayModal(ticket) {
     );
 }
 
-module.exports = { buildTicketBoard, buildTicketChannelPanel, buildSayModal };
+// Staff closes a sponsor ticket: asks for the amount received so the public notice reads "@creator đã hỗ trợ 100.000 VND".
+function buildCloseModal(ticket) {
+  const k = KINDS[ticket.kind] || KINDS.support;
+  return new ModalBuilder()
+    .setCustomId(`ticket:closeModal:${ticket.id}`)
+    .setTitle(`Đóng ticket ${formatNo(ticket.no)} · ${k.label}`)
+    .addLabelComponents(
+      new LabelBuilder()
+        .setLabel('Số tiền đã nhận (VND)')
+        .setDescription('Nhập số tiền người tạo đã tài trợ cho bang, ví dụ 100000.')
+        .setTextInputComponent(
+          new TextInputBuilder().setCustomId('amount').setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(15).setPlaceholder('100000')
+        )
+    );
+}
+
+module.exports = { buildTicketBoard, buildTicketChannelPanel, buildSayModal, buildCloseModal };

@@ -189,7 +189,7 @@ const intIn = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
 const ROLE_LIST_MAX = 10; // one role select holds 10 options
 function invalidPatch(patch) {
   const has = (k) => Object.prototype.hasOwnProperty.call(patch, k);
-  for (const k of ['warRoleIds', 'branchRoleIds', 'scrimRoleIds']) {
+  for (const k of ['warRoleIds', 'branchRoleIds', 'scrimRoleIds', 'ticketStaffRoleIds']) {
     if (has(k) && (!Array.isArray(patch[k]) || patch[k].length > ROLE_LIST_MAX || patch[k].some((id) => typeof id !== 'string' || !id))) return k;
   }
   if (has('groupCount') && !intIn(patch.groupCount, 1, MAX_GROUPS)) return 'groupCount';
@@ -285,6 +285,12 @@ function defaultConfig(guildId) {
     gateGuildName: null,
     gateWelcomeMember: null,
     gateWelcomeGuest: null,
+    ticketChannelId: null, // where the public ticket panel is posted (falls back to announceChannelId)
+    ticketPanelChannelId: null,
+    ticketPanelMessageId: null,
+    ticketCategoryId: null, // parent category for new ticket channels
+    ticketArchiveCategoryId: null, // where closed tickets are moved
+    ticketStaffRoleIds: [], // roles that handle tickets (adminRoleIds always count too)
     offWarnDays: 5,
     rosterTarget: defaults.rosterTarget,
     groupCount: defaults.groupCount,

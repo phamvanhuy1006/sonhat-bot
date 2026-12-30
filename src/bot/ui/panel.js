@@ -383,10 +383,67 @@ function buildFeaturesSetupView(config, note) {
     `Đang bật: ${enabledLine(config)}`,
   ];
   if (note) lines.push('', note);
+  const back = new ActionRowBuilder();
+  if (isOn(config, 'tickets')) back.addComponents(button('setup:tkview', '🎁 Cấu hình ticket', ButtonStyle.Secondary));
+  back.addComponents(button('setup:main', '↩ Quay lại'));
   return {
     content: truncate(lines.join('\n'), 2000),
     allowedMentions: { parse: [] },
-    components: [new ActionRowBuilder().addComponents(select), new ActionRowBuilder().addComponents(button('setup:main', '↩ Quay lại'))],
+    components: [new ActionRowBuilder().addComponents(select), back],
+  };
+}
+
+// The 🎁 Cấu hình ticket screen (ctx.view === 'ticket'): where the public panel goes, the ticket / archive categories, and
+// the staff roles allowed to read and answer tickets (the admin roles always can).
+function buildTicketSetupView(config, note, ctx = {}) {
+  const panelChan = new ChannelSelectMenuBuilder()
+    .setCustomId('setup:tkchan')
+    .setPlaceholder('Kênh đặt bảng ticket (để trống = kênh thông báo)')
+    .setChannelTypes(ChannelType.GuildText)
+    .setMinValues(0)
+    .setMaxValues(1);
+  if (config.ticketChannelId) panelChan.setDefaultChannels(config.ticketChannelId);
+  const catSelect = (customId, placeholder, current) => {
+    const menu = new ChannelSelectMenuBuilder().setCustomId(customId).setPlaceholder(placeholder).setChannelTypes(ChannelType.GuildCategory).setMinValues(0).setMaxValues(1);
+    if (current) menu.setDefaultChannels(current);
+    return menu;
+  };
+  const staffSelect = new RoleSelectMenuBuilder()
+    .setCustomId('setup:tkroles')
+    .setPlaceholder('Role nhân viên xử lý ticket (role quản lý luôn được)')
+    .setMinValues(0)
+    .setMaxValues(10);
+  const staffIds = config.ticketStaffRoleIds || [];
+  if (staffIds.length) staffSelect.setDefaultRoles(staffIds.slice(0, 10));
+  const catLine = (label, id) => (id ? `✅ ${label}: <#${id}>` : `⚪ ${label}: _chưa chọn_`);
+  const panelLine = config.ticketChannelId
+    ? channelLine('Kênh đặt bảng ticket', config.ticketChannelId, ctx.guild)
+    : config.announceChannelId
+      ? `⚪ Kênh đặt bảng ticket: _dùng kênh thông báo_ (<#${config.announceChannelId}>)`
+      : '⚠️ Kênh đặt bảng ticket: _chưa chọn_ (chọn kênh hoặc chọn kênh thông báo ở màn chính)';
+  const lines = [
+    '**🎁 Ticket nhận thưởng**',
+    'Thành viên bấm nút ở bảng công khai → bot tạo kênh riêng, chỉ người tạo + role nhân viên + role quản lý + bot đọc được.',
+    'Trong kênh, người tạo gửi ID game + tên nhân vật (ING) + yêu cầu. Nhân viên trả lời ẩn danh và đóng ticket khi xong.',
+    'Đóng ticket: người tạo không thấy kênh nữa, kênh được đổi tên `archive-…` và giữ lại để quản lý đối chiếu; kênh thông báo nhận tin "đã nhận xong…".',
+    panelLine,
+    catLine('Nhóm kênh ticket mới', config.ticketCategoryId),
+    catLine('Nhóm lưu trữ ticket đã đóng', config.ticketArchiveCategoryId),
+    `✅ Role nhân viên ticket: ${staffIds.length ? staffIds.map((id) => `<@&${id}>`).join(' ') : '_chưa chọn_'}`,
+    `✅ Role quản lý (luôn xử lý được ticket): ${config.adminRoleIds.length ? config.adminRoleIds.map((id) => `<@&${id}>`).join(' ') : '_chỉ người có quyền Quản lý máy chủ_'}`,
+    '-# Chọn nhóm kênh riêng tư (không cho @everyone xem) để ticket không lộ với người ngoài.',
+  ];
+  if (note) lines.push('', note);
+  return {
+    content: truncate(lines.join('\n'), 2000),
+    allowedMentions: { parse: [] },
+    components: [
+      new ActionRowBuilder().addComponents(panelChan),
+      new ActionRowBuilder().addComponents(catSelect('setup:tkcat', 'Nhóm kênh chứa ticket mới (để trống = không nhóm)', config.ticketCategoryId)),
+      new ActionRowBuilder().addComponents(catSelect('setup:tkarch', 'Nhóm lưu trữ ticket đã đóng (để trống = giữ nguyên)', config.ticketArchiveCategoryId)),
+      new ActionRowBuilder().addComponents(staffSelect),
+      new ActionRowBuilder().addComponents(button('setup:tkpost', '📌 Đăng / làm mới bảng ticket', ButtonStyle.Success), button('setup:tkback', '↩ Tính năng', ButtonStyle.Secondary)),
+    ],
   };
 }
 
@@ -464,6 +521,7 @@ function buildVoiceSetupView(config, note, ctx = {}) {
 
 function buildSetupView(config, note, ctx = {}) {
   if (ctx.view === 'feat') return buildFeaturesSetupView(config, note);
+  if (ctx.view === 'ticket') return buildTicketSetupView(config, note, ctx);
   if (ctx.view === 'adv') return buildAdvancedSetupView(config, note, ctx);
   if (ctx.view === 'gate') return buildGateSetupView(config, note, ctx);
   if (ctx.view === 'gate2') return buildGatePage2View(config, note, ctx);

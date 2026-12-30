@@ -4,7 +4,7 @@
 // has no toggle and is always on. A config WITHOUT the field (a guild set up before the toggles existed) is computed from what it already uses:
 // a feature whose panel was posted (or the gate, when gateEnabled) stays on, the rest follows the new-guild defaults.
 
-const FEATURE_KEYS = ['tuyenKhien', 'events', 'mailbox', 'gate', 'voiceHang', 'offNotice', 'departNotice'];
+const FEATURE_KEYS = ['tuyenKhien', 'events', 'mailbox', 'gate', 'voiceHang', 'offNotice', 'departNotice', 'tickets'];
 
 // Defaults of a NEW guild.
 const NEW_GUILD_DEFAULTS = Object.freeze({
@@ -15,6 +15,7 @@ const NEW_GUILD_DEFAULTS = Object.freeze({
   voiceHang: false,
   offNotice: true,
   departNotice: true,
+  tickets: false,
 });
 
 // emoji / label / short description for the 🧩 Tính năng select; `setup` = the extra setup the feature needs once it is turned on (null = none).
@@ -26,6 +27,7 @@ const FEATURES = [
   { key: 'voiceHang', emoji: '🎧', label: 'Treo voice', desc: 'Bot ngồi sẵn trong 1 kênh voice (tắt mic, tắt loa)', setup: '🎧 Treo voice: chọn kênh ở ⚙️ Nâng cao → 🎧 Treo voice.' },
   { key: 'offNotice', emoji: '⏰', label: 'Báo off lâu', desc: 'Báo quản lý ai off game quá N ngày', setup: null },
   { key: 'departNotice', emoji: '👋', label: 'Báo rời game', desc: 'Báo quản lý ai đã rời game mà còn trong Discord', setup: null },
+  { key: 'tickets', emoji: '🎁', label: 'Ticket nhận thưởng', desc: 'Kênh riêng nhận thưởng, tài trợ hoặc hỗ trợ', setup: '🎁 Ticket: bấm 🎁 Cấu hình ticket (ở màn 🧩 Tính năng) để chọn kênh bảng, nhóm kênh và role phát thưởng.' },
 ];
 
 // What an existing guild (no `features` field) already uses.
@@ -34,6 +36,7 @@ function legacyDefault(config, key) {
   if (key === 'events') return Boolean(c.eventPanelMessageId);
   if (key === 'mailbox') return Boolean(c.mailPanelMessageId);
   if (key === 'gate') return Boolean(c.gateEnabled || c.gatePanelMessageId);
+  if (key === 'tickets') return Boolean(c.ticketPanelMessageId);
   return NEW_GUILD_DEFAULTS[key];
 }
 

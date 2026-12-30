@@ -12,6 +12,7 @@ const { postOrUpdateEventPanel } = require('../eventPanel');
 const { eventAdminChannelOf } = require('../../services/eventService');
 const { mailboxReady, loadPublicKey, keyFingerprint } = require('../../services/mailService');
 const { postOrUpdateGatePanel } = require('../gatePanel');
+const { postOrUpdateTicketPanel } = require('../ticketPanel');
 const { gateHealth, roleProblem, PROBLEM_TEXT } = require('../gateRoles');
 const { buildWelcomeModal, readWelcomeModal } = require('../ui/gateSetup');
 const { inboxOf } = require('./mailbox');
@@ -30,7 +31,7 @@ function mailKeyFingerprint() {
 // complete only) and - when the open/locked war message is not in the announce channel - the button that moves it.
 async function setupView(interaction, config, note, view = null) {
   const guild = interaction.guild;
-  if (view === 'gn' || view === 'feat' || view === 'adv') return buildSetupView(config, note, { guild, view });
+  if (view === 'gn' || view === 'feat' || view === 'adv' || view === 'ticket') return buildSetupView(config, note, { guild, view });
   if (view === 'ev') return buildSetupView(config, note, { guild, view, watchOn: require('../client').messageContentEnabled() }); // (lazy: client.js loads this module)
   if (view === 'gate') return buildSetupView(config, note, { guild, view, health: gateHealth(config, guild) });
   if (view === 'gate2') return buildSetupView(config, note, { guild, view });
@@ -134,6 +135,39 @@ async function handle(interaction, parts) {
     }
     case 'voiceview':
       view = 'voice';
+      break;
+    case 'tkview':
+      view = 'ticket';
+      break;
+    case 'tkback':
+      view = 'feat';
+      break;
+    case 'tkchan':
+      view = 'ticket';
+      config = await updateConfig(interaction.guildId, { ticketChannelId: values[0] || null });
+      logEvent('setup', 'channel_set', { ...ixCtx(interaction), select: 'tkchan', set: Boolean(values[0]) });
+      break;
+    case 'tkcat':
+      view = 'ticket';
+      config = await updateConfig(interaction.guildId, { ticketCategoryId: values[0] || null });
+      logEvent('setup', 'channel_set', { ...ixCtx(interaction), select: 'tkcat', set: Boolean(values[0]) });
+      break;
+    case 'tkarch':
+      view = 'ticket';
+      config = await updateConfig(interaction.guildId, { ticketArchiveCategoryId: values[0] || null });
+      logEvent('setup', 'channel_set', { ...ixCtx(interaction), select: 'tkarch', set: Boolean(values[0]) });
+      break;
+    case 'tkroles': {
+      view = 'ticket';
+      const roleIds = [...new Set(values)].filter(Boolean).slice(0, 10);
+      config = await updateConfig(interaction.guildId, { ticketStaffRoleIds: roleIds });
+      logEvent('setup', 'role_set', { ...ixCtx(interaction), select: 'tkroles', count: roleIds.length });
+      break;
+    }
+    case 'tkpost':
+      view = 'ticket';
+      note = await postTicketPanel(interaction, config);
+      config = await getOrCreateConfig(interaction.guildId); // the stored panel ids may have changed
       break;
     case 'voicechan':
     case 'voiceclear': {
@@ -385,6 +419,21 @@ async function postEventPanel(interaction, config) {
   } catch (err) {
     console.error('[setup] post event panel:', err.message);
     logEvent('setup', 'event_panel_posted', { ...ixCtx(interaction), result: 'error', channel: channelId, err });
+    return `❌ Không gửi được vào <#${channelId}>. Kiểm tra quyền của bot (Xem kênh, Gửi tin nhắn).`;
+  }
+}
+
+// Posts / refreshes the public ticket panel in ticketChannelId (or the announce channel).
+async function postTicketPanel(interaction, config) {
+  const channelId = config.ticketChannelId || config.announceChannelId;
+  if (!channelId) return '⚠️ Hãy chọn kênh đặt bảng ticket (hoặc kênh thông báo) trước.';
+  try {
+    const res = await postOrUpdateTicketPanel(interaction.client, config);
+    logEvent('setup', 'ticket_panel_posted', { ...ixCtx(interaction), result: res.action, channel: res.channelId });
+    return res.action === 'edited' ? `✅ Đã làm mới bảng ticket ở <#${res.channelId}>.` : `✅ Đã đăng bảng ticket ở <#${res.channelId}>.`;
+  } catch (err) {
+    console.error('[setup] post ticket panel:', err.message);
+    logEvent('setup', 'ticket_panel_posted', { ...ixCtx(interaction), result: 'error', channel: channelId, err });
     return `❌ Không gửi được vào <#${channelId}>. Kiểm tra quyền của bot (Xem kênh, Gửi tin nhắn).`;
   }
 }

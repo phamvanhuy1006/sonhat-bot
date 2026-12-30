@@ -20,6 +20,7 @@ create table guilds (
   id          text primary key,                 -- Discord guild id
   settings    jsonb not null default '{}',      -- the whole old GuildConfig (channels, roles, schedule, classes, features, mailBlocked ...)
   mail_seq    int not null default 0,           -- last letter number (old MailCounter)
+  ticket_seq  int not null default 0,           -- last reward/support ticket number
   created_at  timestamptz not null default now(),
   updated_at  timestamptz not null default now()
 );
@@ -244,6 +245,25 @@ create table mail_letters (
   unique (guild_id, code_hash),
   check (not anonymous or sender_id is null)
 );
+
+-- ---------------------------------------------------------------- reward / sponsor / support tickets
+create table tickets (
+  id                char(24) primary key check (id ~ '^[0-9a-f]{24}$'),
+  guild_id          text not null references guilds (id) on delete cascade,
+  no                int not null,               -- sequential per guild (guilds.ticket_seq)
+  kind              text not null check (kind in ('reward', 'sponsor', 'support')),
+  status            text not null default 'open' check (status in ('open', 'closed')),
+  channel_id        text,                       -- survives closing: the archived channel stays for managers
+  message_id        text,
+  creator_id        text not null,              -- the member who opened the ticket
+  created_at        timestamptz not null default now(),
+  confirmed_at      timestamptz,                -- the creator pressed "Đã nhận được"
+  closed_at         timestamptz,
+  closed_by         text,                       -- the manager who closed it (audit only, never shown in public)
+  unique (guild_id, no)
+);
+create unique index tickets_one_open on tickets (guild_id, creator_id) where status = 'open';
+create index tickets_guild_status on tickets (guild_id, status, created_at desc);
 
 -- ---------------------------------------------------------------- updated_at triggers
 do $$

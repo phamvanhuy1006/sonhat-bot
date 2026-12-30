@@ -183,6 +183,24 @@ function makeDb() {
          alter table registrations add constraint registrations_status_check check (status in ('join', 'absent', 'reserve'));
        end if;
      end $$`,
+    'alter table guilds add column if not exists ticket_seq int not null default 0', // reward/support tickets (2026-12-30)
+    `create table if not exists tickets (
+       id char(24) primary key check (id ~ '^[0-9a-f]{24}$'),
+       guild_id text not null references guilds (id) on delete cascade,
+       no int not null,
+       kind text not null check (kind in ('reward', 'sponsor', 'support')),
+       status text not null default 'open' check (status in ('open', 'closed')),
+       channel_id text,
+       message_id text,
+       creator_id text not null,
+       created_at timestamptz not null default now(),
+       confirmed_at timestamptz,
+       closed_at timestamptz,
+       closed_by text,
+       unique (guild_id, no)
+     )`,
+    "create unique index if not exists tickets_one_open on tickets (guild_id, creator_id) where status = 'open'",
+    'create index if not exists tickets_guild_status on tickets (guild_id, status, created_at desc)',
   ];
 
   async function ensureSchema() {

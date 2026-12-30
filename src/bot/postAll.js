@@ -9,12 +9,13 @@ const gnPanel = require('./gnPanel');
 const mailPanel = require('./mailPanel');
 const eventPanel = require('./eventPanel');
 const gatePanel = require('./gatePanel');
+const ticketPanel = require('./ticketPanel');
 const { checkRoles, PROBLEM_TEXT } = require('./gateRoles');
 const { eventAdminChannelOf } = require('../services/eventService');
 const warService = require('../services/warService');
 const { logEvent } = require('../eventLog');
 
-const LABELS = { dashboard: '🏯 Bảng điều khiển', gn: '🎮 Bảng liên kết tên', mailbox: '📮 Hòm thư', events: '🎉 Bảng quản lý sự kiện', gate: '🚪 Cổng vào' };
+const LABELS = { dashboard: '🏯 Bảng điều khiển', gn: '🎮 Bảng liên kết tên', mailbox: '📮 Hòm thư', events: '🎉 Bảng quản lý sự kiện', gate: '🚪 Cổng vào', tickets: '🎁 Bảng ticket' };
 const GATE_SETUP_HINT = 'vào ⚙️ Nâng cao → 🚪 Cổng vào';
 
 // Runs one panel: `channelId` null = skip with `reason`. The post function throws when the channel cannot be used.
@@ -58,6 +59,10 @@ async function postAllPanels(client, config, guild = null) {
   if (isOn(config, 'gate')) {
     const why = gateSkipReason(config, guild);
     results.push(await run('gate', why ? null : config.gateChannelId, why, () => gatePanel.postOrUpdateGatePanel(client, config)));
+  }
+  if (isOn(config, 'tickets')) {
+    const channelId = config.ticketChannelId || config.announceChannelId;
+    results.push(await run('tickets', channelId, 'chọn kênh thông báo (hoặc kênh đặt bảng ticket) trước', () => ticketPanel.postOrUpdateTicketPanel(client, config)));
   }
   return results;
 }

@@ -57,7 +57,7 @@ gateService.decidePendingOf = async () => null;
 const setupHandler = require('../src/bot/interactions/setup');
 const realSetupHandle = setupHandler.handle;
 const handlerCalls = [];
-for (const file of ['war', 'events', 'mailbox', 'gate', 'admin', 'teams']) {
+for (const file of ['war', 'events', 'mailbox', 'gate', 'admin', 'teams', 'tickets']) {
   require(`../src/bot/interactions/${file}`).handle = async (interaction, parts) => handlerCalls.push(parts.join(':'));
 }
 const { routeInteraction } = require('../src/bot/interactions/router');
@@ -90,10 +90,10 @@ const logs = (area, ev) => lines.filter((l) => l.area === area && l.ev === ev);
 
 describe('features: defaults, migration, isOn', () => {
   it('a NEW guild: tuyenKhien, offNotice, departNotice on; events, mailbox, gate, voiceHang off (leave, violations, draw: retired)', () => {
-    assert.deepEqual(NEW_GUILD_DEFAULTS, { tuyenKhien: true, events: false, mailbox: false, gate: false, voiceHang: false, offNotice: true, departNotice: true });
+    assert.deepEqual(NEW_GUILD_DEFAULTS, { tuyenKhien: true, events: false, mailbox: false, gate: false, voiceHang: false, offNotice: true, departNotice: true, tickets: false });
     assert.deepEqual(featuresOf(null), NEW_GUILD_DEFAULTS, 'no config at all');
     assert.deepEqual(featuresOf(realDefaultConfig(G)), NEW_GUILD_DEFAULTS, 'an un-configured guild');
-    assert.deepEqual(FEATURE_KEYS, ['tuyenKhien', 'events', 'mailbox', 'gate', 'voiceHang', 'offNotice', 'departNotice']);
+    assert.deepEqual(FEATURE_KEYS, ['tuyenKhien', 'events', 'mailbox', 'gate', 'voiceHang', 'offNotice', 'departNotice', 'tickets']);
   });
   it('an existing document without the field is computed from what it already uses: a posted panel (or the gate switched on) stays on', () => {
     const old = { guildId: G, announceChannelId: 'a', adminChannelId: 'd' };
@@ -202,6 +202,7 @@ describe('old buttons of a switched-off feature (router)', () => {
     tuyenKhien: ['war:tk:e1', 'war:tkpick:e1', 'war:tkcarry:e1', 'war:tkclear:e1'],
     events: ['ev:rp:e1:yes', 'ev:ls:e1', 'ev:rules:e1'],
     mailbox: ['mb:open', 'mb:cat', 'mb:anon:idea', 'mb:named:idea', 'mb:sendModal:a:idea', 'mb:view', 'mb:codeModal'],
+    tickets: ['ticket:new:reward'],
   };
   const GATE_MEMBER = ['gate:member', 'gate:guest', 'gate:swguest', 'gate:back', 'gate:p:0:v', 'gate:pick:t', 'gate:free', 'gate:freeModal', 'gate:cls:t', 'gate:send:t'];
 
@@ -255,6 +256,10 @@ describe('old buttons of a switched-off feature (router)', () => {
     assert.equal(featureOf('mb:seen:1'), null);
     assert.equal(featureOf('gate:member'), 'gate');
     assert.equal(featureOf('gate:ok:1'), null);
+    assert.equal(featureOf('ticket:new:reward'), 'tickets');
+    assert.equal(featureOf('ticket:confirm:1'), null);
+    assert.equal(featureOf('ticket:close:1'), null);
+    assert.equal(featureOf('ticket:sayModal:1'), null);
     assert.equal(featureOf('setup:main'), null);
     assert.equal(featureOf(undefined), null);
   });
@@ -332,7 +337,7 @@ describe('/setup main view', () => {
 });
 
 describe('/setup 🧩 Tính năng sub-view', () => {
-  it('one multi-select (min 0, max 7) with the 7 toggles - emoji, label, short description - the current ones selected; ↩ Quay lại', () => {
+  it('one multi-select (min 0, max 8) with the 8 toggles - emoji, label, short description - the current ones selected; ↩ Quay lại', () => {
     const v = buildSetupView(cfg({ features: { ...ALL_OFF, events: true, leave: true, violations: true } }), null, { view: 'feat' }); // a stored retired toggle is not shown
     const { rows } = assertMessage(v);
     assert.equal(rows.length, 2);
@@ -340,7 +345,7 @@ describe('/setup 🧩 Tính năng sub-view', () => {
     assert.equal(select.custom_id, 'setup:features');
     assert.equal(select.type, 3);
     assert.equal(select.min_values, 0);
-    assert.equal(select.max_values, 7);
+    assert.equal(select.max_values, 8);
     assert.deepEqual(select.options.map((o) => o.value), FEATURE_KEYS);
     assert.deepEqual(select.options.filter((o) => o.default).map((o) => o.value), ['events']);
     assert.ok(!select.options.some((o) => ['leave', 'violations', 'draw'].includes(o.value) || /Xin nghỉ|vi phạm|Quay thưởng/.test(o.label)));
@@ -384,7 +389,7 @@ describe('/setup 🧩 Tính năng sub-view', () => {
     assert.equal(x.log[0][0], 'deferUpdate');
     assert.ok(assertMessage(lastView(x.log)).customIds.has('setup:features'));
   });
-  it('saving writes all seven booleans (and gateEnabled in step), logs setup.features_set, refreshes the war cards and the dashboard', async () => {
+  it('saving writes all eight booleans (and gateEnabled in step), logs setup.features_set, refreshes the war cards and the dashboard', async () => {
     store.set(G, cfg({ gateEnabled: true }));
     const x = adminIx('setup:features', { values: ['events', 'gate', 'tuyenKhien'] });
     await realSetupHandle(x.i, ['setup', 'features']);
@@ -396,7 +401,7 @@ describe('/setup 🧩 Tính năng sub-view', () => {
     assert.deepEqual(assertMessage(view).rows[0].components[0].options.filter((o) => o.default).map((o) => o.value), ['tuyenKhien', 'events', 'gate']);
     const [line] = logs('setup', 'features_set');
     assert.deepEqual(line.on, ['tuyenKhien', 'events', 'gate']);
-    assert.deepEqual(line.off, ['mailbox', 'voiceHang', 'offNotice', 'departNotice']);
+    assert.deepEqual(line.off, ['mailbox', 'voiceHang', 'offNotice', 'departNotice', 'tickets']);
     assert.deepEqual(refreshes, [['war', 'e1'], ['panel', G]], 'war messages with a posted message, then the dashboard');
   });
   it('an empty selection is allowed (everything off) and turns the gate switch off too', async () => {
@@ -562,21 +567,23 @@ describe('📌 Đăng tất cả', () => {
     return postAllPanels(w.client, store.get(G), w.guild);
   };
 
-  it('default channels: dashboard -> admin; 🎮 -> announce; 📮 -> announce (inbox falls back to the admin channel); 🎉 -> admin; 🚪 skipped without a channel', async () => {
+  it('default channels: dashboard -> admin; 🎮 -> announce; 📮 -> announce (inbox falls back to the admin channel); 🎉 -> admin; 🚪 skipped without a channel; 🎁 -> announce', async () => {
     const w = world();
     const r = byKey(await run(w, base()));
-    assert.deepEqual(Object.keys(r), ['dashboard', 'gn', 'mailbox', 'events', 'gate']);
+    assert.deepEqual(Object.keys(r), ['dashboard', 'gn', 'mailbox', 'events', 'gate', 'tickets']);
     assert.equal(r.dashboard.channelId, 'c-admin');
     assert.equal(r.gn.channelId, 'c-announce');
     assert.equal(r.mailbox.channelId, 'c-announce');
     assert.equal(r.events.channelId, 'c-admin');
-    for (const k of ['dashboard', 'gn', 'mailbox', 'events']) assert.deepEqual([k, r[k].status, r[k].action], [k, 'ok', 'posted']);
+    assert.equal(r.tickets.channelId, 'c-announce');
+    for (const k of ['dashboard', 'gn', 'mailbox', 'events', 'tickets']) assert.deepEqual([k, r[k].status, r[k].action], [k, 'ok', 'posted']);
     assert.equal(r.gate.status, 'skip');
     assert.match(r.gate.reason, /chưa chọn kênh welcome — vào ⚙️ Nâng cao → 🚪 Cổng vào/);
     const stored = store.get(G);
     assert.equal(stored.gnPanelChannelId, 'c-announce');
     assert.equal(stored.mailPanelChannelId, 'c-announce');
     assert.equal(stored.eventPanelChannelId, 'c-admin');
+    assert.equal(stored.ticketPanelChannelId, 'c-announce');
     assert.ok(!stored.gatePanelMessageId, 'no gate panel posted');
   });
   it('specific channels win over the defaults', async () => {
@@ -592,7 +599,7 @@ describe('📌 Đăng tất cả', () => {
     assert.equal(r.dashboard.status, 'skip');
     assert.equal(r.events.status, 'skip');
     const none = byKey(await run(world(), base({ announceChannelId: null, adminChannelId: null })));
-    assert.deepEqual(['dashboard', 'gn', 'mailbox', 'events'].map((k) => none[k].status), ['skip', 'skip', 'skip', 'skip']);
+    assert.deepEqual(['dashboard', 'gn', 'mailbox', 'events', 'tickets'].map((k) => none[k].status), ['skip', 'skip', 'skip', 'skip', 'skip']);
   });
   it('🚪: posted when the welcome channel is set AND the member role is set and manageable; no Khách / Chờ duyệt role is needed or looked at', async () => {
     const ok = byKey(await run(world(), base({ gateChannelId: 'c-gate', memberRoleId: 'r-member' })));
@@ -646,13 +653,13 @@ describe('📌 Đăng tất cả', () => {
     const first = await run(w, base({ gateChannelId: 'c-gate', memberRoleId: 'r-member' }));
     assert.ok(first.filter((r) => r.status === 'ok').every((r) => r.action === 'posted'));
     const sentAfterFirst = w.sentTotal();
-    assert.equal(sentAfterFirst, 5);
-    const ids = (c) => [c.panelMessageId, c.gnPanelMessageId, c.mailPanelMessageId, c.eventPanelMessageId, c.gatePanelMessageId];
+    assert.equal(sentAfterFirst, 6);
+    const ids = (c) => [c.panelMessageId, c.gnPanelMessageId, c.mailPanelMessageId, c.eventPanelMessageId, c.gatePanelMessageId, c.ticketPanelMessageId];
     const idsBefore = ids(store.get(G));
     const second = await postAllPanels(w.client, store.get(G), w.guild);
     assert.ok(second.every((r) => r.status === 'ok' && r.action === 'edited'), JSON.stringify(second.map((r) => [r.key, r.action])));
     assert.equal(w.sentTotal(), sentAfterFirst, 'nothing duplicated');
-    assert.equal(w.editedTotal(), 5);
+    assert.equal(w.editedTotal(), 6);
     assert.deepEqual(ids(store.get(G)), idsBefore);
   });
   it('a panel somebody deleted is posted again by the next call', async () => {
@@ -696,7 +703,7 @@ describe('📌 Đăng tất cả', () => {
       assert.ok(view.content.length <= 2000);
       assert.equal(assertMessage(view).rows.length, 5);
       const [line] = logs('setup', 'post_all');
-      assert.deepEqual(line.results.map((r) => [r.panel, r.status]), [['dashboard', 'ok'], ['gn', 'ok'], ['mailbox', 'ok'], ['events', 'ok'], ['gate', 'skip']]);
+      assert.deepEqual(line.results.map((r) => [r.panel, r.status]), [['dashboard', 'ok'], ['gn', 'ok'], ['mailbox', 'ok'], ['events', 'ok'], ['gate', 'skip'], ['tickets', 'ok']]);
     });
     it('a second click edits the same messages: the summary says đã cập nhật and no new message is sent', async () => {
       const w = world();
@@ -728,7 +735,7 @@ describe('older /setup messages', () => {
 
 describe('features metadata', () => {
   it('every toggle has an emoji, a label and a short description; only the ones that need extra setup carry a note', () => {
-    assert.equal(FEATURES.length, 7);
+    assert.equal(FEATURES.length, 8);
     assert.deepEqual(FEATURES.map((f) => f.key), FEATURE_KEYS);
     for (const f of FEATURES) assert.ok(f.emoji && f.label && f.desc && f.desc.length <= 100, f.key);
     assert.match(FEATURES.find((f) => f.key === 'gate').setup, /🚪 Cổng vào cần kênh welcome và role Thành viên: vào ⚙️ Nâng cao/);

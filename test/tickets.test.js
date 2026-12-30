@@ -357,7 +357,7 @@ describe('ticket setup in /setup', () => {
     assert.equal(rows[1].components[0].channel_types[0], ChannelType.GuildCategory);
     assert.equal(rows[2].components[0].channel_types[0], ChannelType.GuildCategory);
     assert.equal(rows[3].components[0].max_values, 10);
-    assert.deepEqual(rows[4].components.map((c) => c.custom_id), ['setup:tkpost', 'setup:tkback']);
+    assert.deepEqual(rows[4].components.map((c) => c.custom_id), ['setup:tkpost', 'setup:tknotice', 'setup:tkback']);
     assert.match(v.content, /<#c-panel>/);
     assert.match(v.content, /<#cat-new>/);
     assert.match(v.content, /<#cat-arch>/);
@@ -366,7 +366,17 @@ describe('ticket setup in /setup', () => {
     assert.match(v.content, /ghi chú/);
     const fallback = buildSetupView({ ...CFG(), announceChannelId: 'c-ann' }, null, { view: 'ticket' });
     assert.match(fallback.content, /dùng kênh thông báo/);
+    assert.match(fallback.content, /dùng kênh thông báo chung/);
     assert.match(fallback.content, /Nhóm kênh ticket mới: _chưa chọn_/);
+
+    const notice = buildSetupView({ ...CFG(), ticketNoticeChannelId: 'c-notice' }, null, { view: 'ticketNotice' });
+    const noticeMsg = assertMessage(notice);
+    assert.equal(noticeMsg.rows.length, 2);
+    assert.equal(noticeMsg.rows[0].components[0].custom_id, 'setup:tknoticechan');
+    assert.deepEqual(noticeMsg.rows[1].components.map((c) => c.custom_id), ['setup:tknoticeback']);
+    assert.match(notice.content, /<#c-notice>/);
+    const noticeFallback = buildSetupView({ ...CFG(), announceChannelId: 'c-ann' }, null, { view: 'ticketNotice' });
+    assert.match(noticeFallback.content, /dùng kênh thông báo chung/);
   });
 
   it('saving the ticket fields and posting the board through the /setup handler', async () => {
@@ -405,6 +415,14 @@ describe('ticket setup in /setup', () => {
     i.values = ['r-s1', 'r-s2', 'r-s1'];
     await realSetup(i, ['setup', 'tkroles']);
     assert.deepEqual((await guildConfigService.getConfig(G, { fresh: true })).ticketStaffRoleIds, ['r-s1', 'r-s2']);
+    await realSetup(i, ['setup', 'tknotice']);
+    assert.ok(assertMessage(carry.view).customIds.has('setup:tknoticechan'));
+    i.values = ['c-notice'];
+    await realSetup(i, ['setup', 'tknoticechan']);
+    assert.equal((await guildConfigService.getConfig(G, { fresh: true })).ticketNoticeChannelId, 'c-notice');
+    assert.match(carry.view.content, /<#c-notice>/);
+    await realSetup(i, ['setup', 'tknoticeback']);
+    assert.ok(assertMessage(carry.view).customIds.has('setup:tkpost'));
     i.values = [];
     await realSetup(i, ['setup', 'tkpost']);
     assert.equal(panel.sent.length, 1);
@@ -651,6 +669,20 @@ describe('closing a ticket (ticket:close)', () => {
     assert.equal(panel.buttons.length, 0);
     assert.match(panel.text, /Ticket đã đóng/);
     assert.equal(log.follows.length, 0);
+  });
+
+  it('sends the close notice to the dedicated ticket notice channel when configured', async () => {
+    await seed({ ticketNoticeChannelId: 'c-notice' });
+    const w = world();
+    w.addChannel('chan-ticket');
+    const announce = w.addChannel('c-announce');
+    const notice = w.addChannel('c-notice');
+    const t = await openTicket();
+    const { i } = interaction(w, { id: STAFF, roles: ['r-staff'] });
+    await handler.handle(i, ['ticket', 'close', t.id]);
+    assert.equal(notice.sent.length, 1);
+    assert.equal(notice.sent[0].content, `<@${CREATOR}> đã nhận xong thưởng`);
+    assert.equal(announce.sent.length, 0, 'the shared announce channel is no longer used');
   });
 
   it('a second close is refused without side effects; non-staff cannot close; new tickets can always be created afterwards', async () => {

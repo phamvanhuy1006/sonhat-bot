@@ -421,12 +421,18 @@ function buildTicketSetupView(config, note, ctx = {}) {
     : config.announceChannelId
       ? `⚪ Kênh đặt bảng ticket: _dùng kênh thông báo_ (<#${config.announceChannelId}>)`
       : '⚠️ Kênh đặt bảng ticket: _chưa chọn_ (chọn kênh hoặc chọn kênh thông báo ở màn chính)';
+  const noticeLine = config.ticketNoticeChannelId
+    ? channelLine('Kênh thông báo ticket', config.ticketNoticeChannelId, ctx.guild)
+    : config.announceChannelId
+      ? `⚪ Kênh thông báo ticket: _dùng kênh thông báo chung_ (<#${config.announceChannelId}>)`
+      : '⚠️ Kênh thông báo ticket: _chưa chọn_ (chọn kênh riêng hoặc chọn kênh thông báo ở màn chính)';
   const lines = [
     '**🎁 Ticket nhận thưởng**',
     'Thành viên bấm nút ở bảng công khai → bot tạo kênh riêng, chỉ người tạo + role nhân viên + role quản lý + bot đọc được.',
     'Trong kênh, người tạo gửi ID game + tên nhân vật (ING) + yêu cầu. Nhân viên trả lời ẩn danh và đóng ticket khi xong.',
-    'Đóng ticket: người tạo không thấy kênh nữa, kênh được đổi tên `archive-…` và giữ lại để quản lý đối chiếu; kênh thông báo nhận tin "đã nhận xong…".',
+    'Đóng ticket: người tạo không thấy kênh nữa, kênh được đổi tên `archive-…` và giữ lại để quản lý đối chiếu; kênh thông báo ticket nhận tin "đã nhận xong…".',
     panelLine,
+    noticeLine,
     catLine('Nhóm kênh ticket mới', config.ticketCategoryId),
     catLine('Nhóm lưu trữ ticket đã đóng', config.ticketArchiveCategoryId),
     `✅ Role nhân viên ticket: ${staffIds.length ? staffIds.map((id) => `<@&${id}>`).join(' ') : '_chưa chọn_'}`,
@@ -442,7 +448,43 @@ function buildTicketSetupView(config, note, ctx = {}) {
       new ActionRowBuilder().addComponents(catSelect('setup:tkcat', 'Nhóm kênh chứa ticket mới (để trống = không nhóm)', config.ticketCategoryId)),
       new ActionRowBuilder().addComponents(catSelect('setup:tkarch', 'Nhóm lưu trữ ticket đã đóng (để trống = giữ nguyên)', config.ticketArchiveCategoryId)),
       new ActionRowBuilder().addComponents(staffSelect),
-      new ActionRowBuilder().addComponents(button('setup:tkpost', '📌 Đăng / làm mới bảng ticket', ButtonStyle.Success), button('setup:tkback', '↩ Tính năng', ButtonStyle.Secondary)),
+      new ActionRowBuilder().addComponents(
+        button('setup:tkpost', '📌 Đăng / làm mới bảng ticket', ButtonStyle.Success),
+        button('setup:tknotice', '📢 Kênh thông báo ticket', ButtonStyle.Secondary),
+        button('setup:tkback', '↩ Tính năng', ButtonStyle.Secondary)
+      ),
+    ],
+  };
+}
+
+// The 📢 ticket notice screen (ctx.view === 'ticketNotice'): the ticket setup page's five rows are full, so the notice
+// channel select lives here and falls back to the guild's announce channel when left empty.
+function buildTicketNoticeView(config, note, ctx = {}) {
+  const noticeChan = new ChannelSelectMenuBuilder()
+    .setCustomId('setup:tknoticechan')
+    .setPlaceholder('Kênh nhận thông báo đóng ticket (để trống = kênh thông báo chung)')
+    .setChannelTypes(ChannelType.GuildText)
+    .setMinValues(0)
+    .setMaxValues(1);
+  if (config.ticketNoticeChannelId) noticeChan.setDefaultChannels(config.ticketNoticeChannelId);
+  const noticeLine = config.ticketNoticeChannelId
+    ? channelLine('Kênh thông báo ticket', config.ticketNoticeChannelId, ctx.guild)
+    : config.announceChannelId
+      ? `⚪ Kênh thông báo ticket: _dùng kênh thông báo chung_ (<#${config.announceChannelId}>)`
+      : '⚠️ Kênh thông báo ticket: _chưa chọn_ (chọn kênh riêng hoặc chọn kênh thông báo ở màn chính)';
+  const lines = [
+    '**📢 Kênh thông báo ticket**',
+    'Khi nhân viên đóng ticket, bot gửi tin "<@người tạo> đã nhận xong thưởng / đã hỗ trợ …" vào kênh này.',
+    'Để trống để dùng kênh thông báo chung của bot.',
+    noticeLine,
+  ];
+  if (note) lines.push('', note);
+  return {
+    content: truncate(lines.join('\n'), 2000),
+    allowedMentions: { parse: [] },
+    components: [
+      new ActionRowBuilder().addComponents(noticeChan),
+      new ActionRowBuilder().addComponents(button('setup:tknoticeback', '↩ Cấu hình ticket', ButtonStyle.Secondary)),
     ],
   };
 }
@@ -522,6 +564,7 @@ function buildVoiceSetupView(config, note, ctx = {}) {
 function buildSetupView(config, note, ctx = {}) {
   if (ctx.view === 'feat') return buildFeaturesSetupView(config, note);
   if (ctx.view === 'ticket') return buildTicketSetupView(config, note, ctx);
+  if (ctx.view === 'ticketNotice') return buildTicketNoticeView(config, note, ctx);
   if (ctx.view === 'adv') return buildAdvancedSetupView(config, note, ctx);
   if (ctx.view === 'gate') return buildGateSetupView(config, note, ctx);
   if (ctx.view === 'gate2') return buildGatePage2View(config, note, ctx);

@@ -31,7 +31,7 @@ function mailKeyFingerprint() {
 // complete only) and - when the open/locked war message is not in the announce channel - the button that moves it.
 async function setupView(interaction, config, note, view = null) {
   const guild = interaction.guild;
-  if (view === 'gn' || view === 'feat' || view === 'adv' || view === 'ticket') return buildSetupView(config, note, { guild, view });
+  if (view === 'gn' || view === 'feat' || view === 'adv' || view === 'ticket' || view === 'ticketNotice') return buildSetupView(config, note, { guild, view });
   if (view === 'ev') return buildSetupView(config, note, { guild, view, watchOn: require('../client').messageContentEnabled() }); // (lazy: client.js loads this module)
   if (view === 'gate') return buildSetupView(config, note, { guild, view, health: gateHealth(config, guild) });
   if (view === 'gate2') return buildSetupView(config, note, { guild, view });
@@ -141,6 +141,17 @@ async function handle(interaction, parts) {
       break;
     case 'tkback':
       view = 'feat';
+      break;
+    case 'tknotice':
+      view = 'ticketNotice';
+      break;
+    case 'tknoticeback':
+      view = 'ticket';
+      break;
+    case 'tknoticechan':
+      view = 'ticketNotice';
+      config = await updateConfig(interaction.guildId, { ticketNoticeChannelId: values[0] || null });
+      logEvent('setup', 'channel_set', { ...ixCtx(interaction), select: 'tknoticechan', set: Boolean(values[0]) });
       break;
     case 'tkchan':
       view = 'ticket';

@@ -208,9 +208,10 @@ async function closeCore(interaction, config, found, amountVnd) {
   }
 
   let notified = 'skipped';
-  if (config.announceChannelId) {
+  const noticeChannelId = config.ticketNoticeChannelId || config.announceChannelId;
+  if (noticeChannelId) {
     try {
-      const announce = await interaction.client.channels.fetch(config.announceChannelId);
+      const announce = await interaction.client.channels.fetch(noticeChannelId);
       const k = KINDS[closed.kind] || KINDS.support;
       const notice = closed.kind === 'sponsor' && closed.amountVnd
         ? `<@${closed.creatorId}> ${k.doneNotice} ${formatVnd(closed.amountVnd)}`
@@ -220,10 +221,10 @@ async function closeCore(interaction, config, found, amountVnd) {
     } catch (err) {
       notified = 'failed';
       warnings.push('Không đăng được thông báo đóng ticket ở kênh thông báo.');
-      logEvent('ticket', 'notice_failed', { ...ixCtx(interaction), no: closed.no, channel: config.announceChannelId, err });
+      logEvent('ticket', 'notice_failed', { ...ixCtx(interaction), no: closed.no, channel: noticeChannelId, err });
     }
   }
-  logEvent('ticket', 'closed', { ...ixCtx(interaction), no: closed.no, kind: closed.kind, channel: closed.channelId, notified, amountVnd: closed.amountVnd || undefined });
+  logEvent('ticket', 'closed', { ...ixCtx(interaction), no: closed.no, kind: closed.kind, channel: closed.channelId, notified, noticeChannel: noticeChannelId || undefined, amountVnd: closed.amountVnd || undefined });
   return { closed, channel, warnings, notified };
 }
 

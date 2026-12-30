@@ -286,6 +286,7 @@ function defaultConfig(guildId) {
     gateWelcomeMember: null,
     gateWelcomeGuest: null,
     ticketChannelId: null, // where the public ticket panel is posted (falls back to announceChannelId)
+    ticketNoticeChannelId: null, // where ticket close notices go (falls back to announceChannelId)
     ticketPanelChannelId: null,
     ticketPanelMessageId: null,
     ticketCategoryId: null, // parent category for new ticket channels

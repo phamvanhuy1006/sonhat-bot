@@ -14,6 +14,8 @@
   const STORE = `xep-doi:${war.id}`;
   const MAX_GROUPS = 20;
   const DRAG_PX = 6;
+  const LONG_PRESS_MS = 380;
+  const TOUCH_SLOP = 10;
   const NOTE_MAX = 80;
   const SKILL_MAX = 40;
   const LABEL_MAX = 30;
@@ -306,9 +308,10 @@
     const mates = matesOf(m.id);
     const leads = leadsOf(m.id);
     const skillPill = m.skill ? el('span', { class: 'pill', style: '--t:#8a6d3b', title: `Tuyệt kỹ: ${m.skill}` }, `🎯 ${m.skill}`) : null;
+    const clsName = m.cls || 'Chưa rõ phái';
     const meta = inSlot
-      ? [el('span', {}, m.cls || 'Chưa rõ phái'), t ? pill(t) : el('span', { class: 'pill none' }, 'Chưa giao'), skillPill]
-      : [[m.cls || 'Chưa rõ phái', m.role, m.skill ? `🎯 ${m.skill}` : '', m.note].filter(Boolean).join(' · ')];
+      ? [el('span', { class: 'cls' }, clsName), t ? pill(t) : el('span', { class: 'pill none' }, 'Chưa giao'), skillPill]
+      : [el('span', { class: 'cls' }, clsName), [m.role, m.skill ? `🎯 ${m.skill}` : '', m.note].filter(Boolean).join(' · ') || null];
     const tips = [m.name, m.cls, m.skill ? `Tuyệt kỹ: ${m.skill}` : '', m.note, mates.length ? `🔗 Tuyến Khiên với: ${mates.map((x) => x.name).join(', ')}` : '', m.manual ? 'Thêm tay' : ''].filter(Boolean).join('\n');
     return el(
       'div',
@@ -419,7 +422,7 @@
       ...Object.entries(classes)
         .map(([name, c]) => [name, c, left.filter((m) => m.cls === name).length])
         .filter(([, , n]) => n > 0 || state.classFilter)
-        .map(([name, c, n]) => el('button', { class: 'chip', type: 'button', style: `--c:${c.color}`, 'aria-pressed': state.classFilter === name ? 'true' : 'false', 'data-cls': name, title: `Chỉ hiện ${name}` }, c.icon ? el('img', { src: c.icon, alt: '' }) : null, `${c.tag} ${n}`))
+        .map(([name, c, n]) => el('button', { class: 'chip', type: 'button', style: `--c:${c.color}`, 'aria-pressed': state.classFilter === name ? 'true' : 'false', 'data-cls': name, title: `Chỉ hiện ${name}` }, c.icon ? el('img', { src: c.icon, alt: '' }) : el('span', { class: 'tag' }, c.tag), `${c.tag} ${n}`))
     );
     const removedBtn = $('btn-removed');
     removedBtn.hidden = !state.removed.length;
@@ -753,62 +756,119 @@
     openDialog(el('h3', {}, `Tên Nhóm ${g} · PT ${p}`), el('small', {}, 'Hiện cạnh "PT" trên bảng và khi sao chép đội hình. Để trống là bỏ tên.'), el('label', { class: 'field', for: 'name-input' }, 'Tên PT', input), row(sbtn('Huỷ', closeDialog), sbtn('Lưu', done, 'pr')));
   }
 
-  // ---------- pointer: drag, or tap ----------
-  let press = null; // { kind: 'person' | 'pt', x, y, chip, ghost, over, ... }
+  // ---------- pointer: drag (mouse or long-press on touch), or tap ----------
+  let press = null; // { kind: 'person' | 'pt', x, y, lx, ly, chip, ghost, over, touch, armed, timer, raf, ... }
   let suppressPtClick = false;
+
+  function makeGhost(p) {
+    p.ghost = p.chip.cloneNode(true);
+    if (p.kind === 'pt') {
+      const w = p.chip.getBoundingClientRect().width;
+      p.ghost.classList.add('ghost', 'pt-ghost');
+      p.ghost.style.width = `${w}px`;
+      p.gw = w;
+    } else {
+      p.ghost.classList.add('ghost');
+      p.ghost.classList.remove('selected');
+    }
+    document.body.append(p.ghost);
+    p.chip.classList.add('dragging');
+    placeGhost(p);
+  }
+  function placeGhost(p) {
+    if (p.kind === 'pt') {
+      p.ghost.style.left = `${p.lx - (p.gw || 100) / 2}px`;
+      p.ghost.style.top = `${p.ly - 22}px`;
+    } else {
+      p.ghost.style.left = `${p.lx - 100}px`;
+      p.ghost.style.top = `${p.ly - 22}px`;
+    }
+  }
+  function updateOver(p) {
+    const under = document.elementFromPoint(p.lx, p.ly);
+    let target = null;
+    if (under) {
+      if (p.kind === 'pt') {
+        const hit = under.closest('.pt');
+        target = hit && hit !== p.chip ? hit : null;
+      } else {
+        target = under.closest('[data-slot]') || under.closest('[data-drop="pool"]');
+      }
+    }
+    if (p.over !== target) {
+      if (p.over) p.over.classList.remove('over');
+      p.over = target;
+      if (target) target.classList.add('over');
+    }
+  }
+  function arm(p) {
+    clearTimeout(p.timer);
+    p.timer = null;
+    if (press !== p || p.armed) return;
+    p.armed = true;
+    if (navigator.vibrate) navigator.vibrate(12);
+    makeGhost(p);
+    updateOver(p);
+    p.raf = requestAnimationFrame(() => autoScroll(p));
+  }
+  // while a touch drag is armed, scroll the page (or the pool list) when the finger nears an edge
+  function autoScroll(p) {
+    if (press !== p || !p.armed) return;
+    const edge = 72, max = 14;
+    let dy = 0;
+    if (p.ly < edge) dy = -Math.ceil(((edge - p.ly) / edge) * max);
+    else if (p.ly > innerHeight - edge) dy = Math.ceil(((p.ly - (innerHeight - edge)) / edge) * max);
+    if (dy) {
+      const list = $('pool');
+      const lr = list.getBoundingClientRect();
+      if (p.lx >= lr.left && p.lx <= lr.right && p.ly >= lr.top && p.ly <= lr.bottom) list.scrollTop += dy;
+      else window.scrollBy(0, dy);
+      updateOver(p);
+    }
+    p.raf = requestAnimationFrame(() => autoScroll(p));
+  }
   document.addEventListener('pointerdown', (e) => {
-    if (!dlg.hidden || e.button > 0) return;
+    if (!dlg.hidden || e.button > 0 || press) return;
+    let kind, key, id, chip;
     const ptHead = e.target.closest('.pt-head');
     if (ptHead) {
       const card = ptHead.closest('.pt');
       if (!card || !card.dataset.pt) return;
-      press = { kind: 'pt', key: card.dataset.pt, x: e.clientX, y: e.clientY, chip: card, ghost: null, over: null };
-      return;
+      kind = 'pt';
+      key = card.dataset.pt;
+      chip = card;
+    } else {
+      if (e.target.closest('.x, .ed')) return;
+      const c = e.target.closest('.person');
+      if (!c) return;
+      kind = 'person';
+      id = c.dataset.id;
+      chip = c;
     }
-    if (e.target.closest('.x, .ed')) return;
-    const chip = e.target.closest('.person');
-    if (!chip) return;
-    press = { kind: 'person', id: chip.dataset.id, x: e.clientX, y: e.clientY, chip, ghost: null, over: null };
+    const touch = e.pointerType === 'touch';
+    const p = { kind, key, id, x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, chip, ghost: null, over: null, pointerId: e.pointerId, touch, armed: !touch, timer: null, raf: 0 };
+    press = p;
+    if (touch) p.timer = setTimeout(() => arm(p), LONG_PRESS_MS);
   });
   document.addEventListener('pointermove', (e) => {
-    if (!press) return;
-    if (!press.ghost) {
-      if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < DRAG_PX) return;
-      press.ghost = press.chip.cloneNode(true);
-      if (press.kind === 'pt') {
-        const w = press.chip.getBoundingClientRect().width;
-        press.ghost.classList.add('ghost', 'pt-ghost');
-        press.ghost.style.width = `${w}px`;
-        press.gw = w;
-      } else {
-        press.ghost.classList.add('ghost');
-        press.ghost.classList.remove('selected');
-      }
-      document.body.append(press.ghost);
-      press.chip.classList.add('dragging');
-    }
-    if (press.kind === 'pt') {
-      press.ghost.style.left = `${e.clientX - (press.gw || 100) / 2}px`;
-      press.ghost.style.top = `${e.clientY - 22}px`;
-      const under = document.elementFromPoint(e.clientX, e.clientY);
-      const hit = under && under.closest('.pt');
-      const target = hit && hit !== press.chip ? hit : null;
-      if (press.over !== target) {
-        if (press.over) press.over.classList.remove('over');
-        press.over = target;
-        if (target) target.classList.add('over');
+    if (!press || e.pointerId !== press.pointerId) return;
+    const p = press;
+    p.lx = e.clientX;
+    p.ly = e.clientY;
+    if (!p.armed) {
+      // finger moved before the long press fired: leave it to scrolling / tapping, no drag
+      if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > TOUCH_SLOP) {
+        clearTimeout(p.timer);
+        press = null;
       }
       return;
     }
-    press.ghost.style.left = `${e.clientX - 100}px`;
-    press.ghost.style.top = `${e.clientY - 22}px`;
-    const under = document.elementFromPoint(e.clientX, e.clientY);
-    const target = under && (under.closest('[data-slot]') || under.closest('[data-drop="pool"]'));
-    if (press.over !== target) {
-      if (press.over) press.over.classList.remove('over');
-      press.over = target;
-      if (target) target.classList.add('over');
+    if (!p.ghost) {
+      if (Math.hypot(e.clientX - p.x, e.clientY - p.y) < DRAG_PX) return;
+      makeGhost(p);
     }
+    placeGhost(p);
+    updateOver(p);
   });
   // a tap on a person: pool = select it (tap a slot next); placed = swap with the selected one, or open its menu
   function tapPerson(id) {
@@ -821,8 +881,11 @@
   }
   function endPress(e, cancelled) {
     if (!press) return;
+    if (e && e.pointerId !== undefined && e.pointerId !== press.pointerId) return;
     const p = press;
     press = null;
+    clearTimeout(p.timer);
+    if (p.raf) cancelAnimationFrame(p.raf);
     if (p.over) p.over.classList.remove('over');
     if (p.ghost) {
       p.ghost.remove();
@@ -846,6 +909,13 @@
   }
   document.addEventListener('pointerup', (e) => endPress(e, false));
   document.addEventListener('pointercancel', (e) => endPress(e, true));
+  // keep the page still while a long-press drag is armed, and never open the browser's long-press menu on a chip
+  document.addEventListener('touchmove', (e) => {
+    if (press && press.touch && press.armed && e.cancelable) e.preventDefault();
+  }, { passive: false });
+  document.addEventListener('contextmenu', (e) => {
+    if (press && press.touch) e.preventDefault();
+  });
 
   document.addEventListener('click', (e) => {
     if (!dlg.hidden) return;
@@ -1086,9 +1156,9 @@
     if (s.length === 3) s = s.split('').map((c) => c + c).join('');
     return [parseInt(s.slice(0, 2), 16) || 0, parseInt(s.slice(2, 4), 16) || 0, parseInt(s.slice(4, 6), 16) || 0];
   };
-  const darken = (hex, k = 0.4) => {
-    const [r, g, b] = hexRgb(hex);
-    return `rgb(${Math.round(r * (1 - k))},${Math.round(g * (1 - k))},${Math.round(b * (1 - k))})`;
+  const mixHex = (a, b, t) => {
+    const A = hexRgb(a), B = hexRgb(b);
+    return `rgb(${A.map((v, i) => Math.round(v + (B[i] - v) * t)).join(',')})`;
   };
 
   // draws the whole board at 1x logical units and returns the total height
@@ -1251,22 +1321,24 @@
         return;
       }
       const cl = classOf(m);
+      const [cr, cg, cb] = hexRgb(cl.color);
       rr(c, x, sy, w, h, 6);
-      c.fillStyle = '#fff';
+      const fill = c.createLinearGradient(x, sy, x + w, sy + h);
+      fill.addColorStop(0, `rgba(${cr},${cg},${cb},.30)`);
+      fill.addColorStop(1, `rgba(${cr},${cg},${cb},.10)`);
+      c.fillStyle = fill;
       c.fill();
-      c.globalAlpha = 0.16;
-      c.fillStyle = cl.color;
-      c.fill();
-      c.globalAlpha = 1;
-      c.strokeStyle = cl.color;
-      c.globalAlpha = 0.55;
+      c.strokeStyle = `rgba(${cr},${cg},${cb},.42)`;
       c.lineWidth = 1;
       c.stroke();
-      c.globalAlpha = 1;
       rr(c, x, sy, 4, h, 2);
       c.fillStyle = cl.color;
       c.fill();
       const ir = 13, icx = x + 8 + ir, icy = sy + h / 2;
+      c.beginPath();
+      c.arc(icx, icy, ir + 2, 0, Math.PI * 2);
+      c.fillStyle = mixHex(cl.color, '#ffffff', 0.45);
+      c.fill();
       c.beginPath();
       c.arc(icx, icy, ir, 0, Math.PI * 2);
       c.fillStyle = '#2b2d31';
@@ -1282,7 +1354,7 @@
         c.textAlign = 'left';
         c.textBaseline = 'alphabetic';
       }
-      const tx = x + 8 + ir * 2 + 8;
+      const tx = x + 8 + ir * 2 + 12;
       const tw = x + w - 6 - tx;
       const emojis = leadsOf(m.id).map((l) => l.emoji).join('');
       const label = `${isCaptain(m.id) ? '⭐ ' : ''}${emojis ? `${emojis} ` : ''}${m.name}`;
@@ -1290,10 +1362,13 @@
       c.fillStyle = INK;
       c.fillText(clipText(c, label, tw), tx, sy + 17);
       const t = taskOf(m);
-      const meta = [cl.tag, t ? t.label : 'Chưa giao', m.skill ? `🎯 ${m.skill}` : ''].filter(Boolean).join(' · ');
       setFont(c, 10.5, 500);
+      c.fillStyle = mixHex(cl.color, '#1f2328', 0.48);
+      c.fillText(cl.tag, tx, sy + 31);
+      const tagW = c.measureText(cl.tag).width;
       c.fillStyle = MUTED;
-      c.fillText(clipText(c, meta, tw), tx, sy + 31);
+      const rest = [t ? t.label : 'Chưa giao', m.skill ? `🎯 ${m.skill}` : ''].filter(Boolean).join(' · ');
+      c.fillText(clipText(c, ` · ${rest}`, tw - tagW), tx + tagW, sy + 31);
     }
 
     // groups
@@ -1389,17 +1464,21 @@
       const ix = P + poolPad + cc * (itemW + pgap);
       const iy = y + poolPad + poolHeadH + 12 + r * (itemH + pgap);
       const cl = classOf(m);
+      const [cr, cg, cb] = hexRgb(cl.color);
       rr(ctx, ix, iy, itemW, itemH, 6);
-      ctx.fillStyle = '#fff';
+      const chipFill = ctx.createLinearGradient(ix, iy, ix + itemW, iy + itemH);
+      chipFill.addColorStop(0, `rgba(${cr},${cg},${cb},.24)`);
+      chipFill.addColorStop(1, `rgba(${cr},${cg},${cb},.08)`);
+      ctx.fillStyle = chipFill;
       ctx.fill();
-      ctx.globalAlpha = 0.14;
-      ctx.fillStyle = cl.color;
-      ctx.fill();
-      ctx.globalAlpha = 1;
-      ctx.strokeStyle = LINE;
+      ctx.strokeStyle = `rgba(${cr},${cg},${cb},.42)`;
       ctx.lineWidth = 1;
       ctx.stroke();
       const ir = 11, icx = ix + 7 + ir, icy = iy + itemH / 2;
+      ctx.beginPath();
+      ctx.arc(icx, icy, ir + 1.5, 0, Math.PI * 2);
+      ctx.fillStyle = mixHex(cl.color, '#ffffff', 0.45);
+      ctx.fill();
       ctx.beginPath();
       ctx.arc(icx, icy, ir, 0, Math.PI * 2);
       ctx.fillStyle = '#2b2d31';
@@ -1417,12 +1496,12 @@
       }
       setFont(ctx, 10, 700);
       const tagW = ctx.measureText(cl.tag).width;
-      const tx = ix + 7 + ir * 2 + 7;
+      const tx = ix + 7 + ir * 2 + 9;
       setFont(ctx, 12, 700);
       ctx.fillStyle = INK;
       ctx.fillText(clipText(ctx, m.name, ix + itemW - 8 - tagW - 8 - tx), tx, iy + 20);
       setFont(ctx, 10, 700);
-      ctx.fillStyle = darken(cl.color, 0.45);
+      ctx.fillStyle = mixHex(cl.color, '#1f2328', 0.48);
       ctx.fillText(cl.tag, ix + itemW - 8 - tagW, iy + 20);
     });
     y += poolH;
@@ -1513,6 +1592,14 @@
   document.title = `Xếp đội · ${war.title}`;
   $('war-title').textContent = `Xếp đội · ${war.title}`;
   $('war-when').textContent = `${war.when} · ${DATA.members.length} người báo danh`;
+  // the sticky pool sits just below the sticky top bar however tall that bar wraps
+  const topEl = document.querySelector('.top');
+  const syncTopHeight = () => {
+    if (topEl) document.documentElement.style.setProperty('--top-h', `${Math.ceil(topEl.getBoundingClientRect().height)}px`);
+  };
+  syncTopHeight();
+  window.addEventListener('resize', syncTopHeight);
+  if (window.ResizeObserver && topEl) new ResizeObserver(syncTopHeight).observe(topEl);
   load();
   render();
 })();

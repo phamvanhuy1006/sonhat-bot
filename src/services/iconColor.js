@@ -6,8 +6,10 @@
 // holds a hue within 30 degrees (even a slightly lighter/darker one), it takes its next tone: the next hue-distinct bin of its icon, or the
 // "pastel wash" of an icon that is mostly white (a pale pink wash becomes a rose, hue nudged 28 degrees). A class with no distinct tone left
 // gets a vivid hue-shifted version of its strongest tone, so two single-tone red icons still read as separate classes. Classes with fewer tones
-// choose first, so a class that only has red keeps it. Marks (bars, rims, dots) are then darkened to hold 2.6:1 on the paper, and neighbouring
-// hues get a lightness step so colour-blind readers can tell them apart; the icon, the 2-letter tag and the name always carry identity too.
+// choose first, so a class that only has red keeps it. The chosen tones are then brought to an even visual weight (every fill the same
+// relative luminance, saturation kept in a tasteful range; marks alike in contrast on the surface), hues stay untouched so the distinctions
+// hold, and neighbouring hues get a lightness step so colour-blind readers can tell them apart; the icon, the 2-letter tag and the name
+// always carry identity too.
 const BINS = 30; // 12 degrees each
 
 function rgbToHsl(r, g, b) {
@@ -121,10 +123,6 @@ const hueOf = (hex) => {
   const n = parseInt(String(hex).slice(1), 16);
   return rgbToHsl((n >> 16) & 255, (n >> 8) & 255, n & 255)[0];
 };
-const lightOf = (hex) => {
-  const n = parseInt(String(hex).slice(1), 16);
-  return rgbToHsl((n >> 16) & 255, (n >> 8) & 255, n & 255)[2];
-};
 const hueGap = (a, b) => {
   const d = Math.abs(a - b) % 360;
   return Math.min(d, 360 - d);
@@ -164,15 +162,31 @@ function assignDistinct(items, minGap = 30) {
   return chosen;
 }
 
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+// WCAG relative luminance of '#rrggbb' (0 = black, 1 = white).
+function luminanceOf(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const f = (v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * f((n >> 16) & 255) + 0.7152 * f((n >> 8) & 255) + 0.0722 * f(n & 255);
+}
+
 // WCAG contrast of two '#rrggbb'.
 function contrastOf(a, b) {
-  const lum = (hex) => {
-    const n = parseInt(hex.slice(1), 16);
-    const f = (v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
-    return 0.2126 * f((n >> 16) & 255) + 0.7152 * f((n >> 8) & 255) + 0.0722 * f(n & 255);
-  };
-  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+  const [hi, lo] = [luminanceOf(a), luminanceOf(b)].sort((x, y) => y - x);
   return (hi + 0.05) / (lo + 0.05);
+}
+
+// The colour of hue h and saturation sat whose relative luminance is target (hue stays exact, so distinct hues stay distinct).
+function toneAtLuminance(h, sat, target) {
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 26; i++) {
+    const mid = (lo + hi) / 2;
+    if (luminanceOf(hslToHex(h, sat, mid)) < target) lo = mid;
+    else hi = mid;
+  }
+  return hslToHex(h, sat, (lo + hi) / 2);
 }
 
 // The tone as a MARK on a light surface (accent bar, icon rim, legend ring): the same hue darkened until it holds 2.6:1 against the surface (the tag text and the icon carry identity too).
@@ -189,23 +203,31 @@ function markTone(hex, surface) {
   return out;
 }
 
+// Every fill lands on the same relative luminance (so yellow, red and violet carry the same weight), and every mark on the same contrast
+// against the surface; neighbouring hues within 50 degrees take a second, darker step so colour-blind readers can tell them apart.
+const FILL_LUMINANCE = 0.34;
+const MARK_CONTRAST = 3.4;
 // The class palette for a light surface. items: [[key, [tone, ...]]] as for assignDistinct. -> Map key -> { fill, mark }
-//   fill = the chosen tone (tints, glows); mark = markTone of it. Tones whose hues sit within 50 degrees of the previous one (hue order)
-//   get a darker mark (10% lightness down) so blue/violet or green/teal neighbours also differ in lightness, which colour-blind readers use.
 function classPalette(items, surface = '#eee6d2') {
-  const chosen = assignDistinct(items);
+  const chosen = assignDistinct(items, 32); // a little over the 30-degree rule: rounding to 8-bit hex must not close a gap
   const keys = [...chosen.keys()].sort((a, b) => hueOf(chosen.get(a)) - hueOf(chosen.get(b)));
+  const markTarget = Math.max(0.02, (luminanceOf(surface) + 0.05) / MARK_CONTRAST - 0.05);
   const out = new Map();
   const done = [];
   for (const key of keys) {
-    let mark = markTone(chosen.get(key), surface);
-    if (done.some((m) => hueGap(hueOf(mark), hueOf(m)) < 50 && Math.abs(lightOf(mark) - lightOf(m)) < 0.1)) {
-      const n = parseInt(mark.slice(1), 16);
-      const [h, s, l] = rgbToHsl((n >> 16) & 255, (n >> 8) & 255, n & 255);
-      mark = hslToHex(h, s, Math.max(0.24, l - 0.1));
+    const n = parseInt(chosen.get(key).slice(1), 16);
+    const [h, s] = rgbToHsl((n >> 16) & 255, (n >> 8) & 255, n & 255);
+    const fill = toneAtLuminance(h, clamp(s, 0.64, 0.8), FILL_LUMINANCE);
+    const sat = clamp(s, 0.64, 0.86);
+    let target = markTarget;
+    let mark = toneAtLuminance(h, sat, target);
+    const lum = luminanceOf(mark);
+    if (done.some((d) => hueGap(hueOf(mark), d.hue) < 50 && Math.abs(lum - d.lum) < 0.08)) {
+      target *= 0.6;
+      mark = toneAtLuminance(h, sat, target);
     }
-    out.set(key, { fill: chosen.get(key), mark });
-    done.push(mark);
+    out.set(key, { fill, mark });
+    done.push({ hue: hueOf(mark), lum: luminanceOf(mark) });
   }
   return out;
 }

@@ -2,11 +2,13 @@
 // file (bot/interactions/regExport) is the only caller.
 const db = require('../db');
 const linkService = require('./linkService');
+const { classFromRoles } = require('./registrationService');
+const { memberInfo } = require('./rosterService');
 
 // THE joiner list of a war (everything the board shows about a person): the 'join' registrations in sign-up order ->
-// [{ id (Discord id), name (in-game name when linked, else Discord name), discordName, linked, gameClass, className (the member's
-// class — Discord role / saved class synced on discord_members — else the class chosen at registration), rolePref, links
-// (declared Tuyến Khiên partners), createdAt }].
+// [{ id (Discord id), name (current Discord display name, else in-game name, else the id), discordName, linked, gameClass,
+// className (the member's class — Discord role / saved class synced on discord_members — else the class chosen at
+// registration), rolePref, links (declared Tuyến Khiên partners), createdAt }].
 async function listJoiners(warId) {
   if (!db.isId(String(warId))) return [];
   const rows = await db.q(
@@ -18,10 +20,26 @@ async function listJoiners(warId) {
       where r.war_id = $1 and r.status = 'join' order by r.created_at, m.discord_id`,
     [String(warId)]
   );
-  return rows.map((r) => ({ ...r, name: r.gameName || r.discordName || r.id, discordName: r.discordName || '', linked: Boolean(r.gameName), links: r.links || [] }));
+  return rows.map((r) => ({ ...r, name: r.discordName || r.gameName || r.id, discordName: r.discordName || '', linked: Boolean(r.gameName), links: r.links || [] }));
+}
+
+// The export follows the CURRENT Discord profile: for a member still in the cache, their live display name and current
+// class role win over the stored copies (which only catch up on the next sync).
+function withLiveDiscord(joiners, guild, config) {
+  const cache = guild && guild.members && guild.members.cache;
+  if (!cache || typeof cache.get !== 'function') return joiners;
+  const classes = (config && config.classes) || [];
+  return joiners.map((j) => {
+    const member = cache.get(String(j.id));
+    if (!member || !member.user) return j;
+    const info = memberInfo(member);
+    const name = info.name || '';
+    const roleClass = classFromRoles(info.roleNames, classes);
+    return { ...j, name: name || j.name, discordName: name || j.discordName, className: roleClass || j.className };
+  });
 }
 
 // Tuyến Khiên groups among these joiners: [[id]] of people linked (either one declared the link), 2 or more each.
 const linkGroupsOf = (joiners) => linkService.buildGroups(joiners.map((j) => ({ discordId: j.id, links: j.links })), joiners.map((j) => j.id));
 
-module.exports = { listJoiners, linkGroupsOf };
+module.exports = { listJoiners, linkGroupsOf, withLiveDiscord };

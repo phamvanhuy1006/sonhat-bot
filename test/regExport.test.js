@@ -8,6 +8,7 @@ const db = require('../src/db');
 const reg = require('../src/services/registrationService');
 const { buildExportData, buildHtml, fileNameOf, loadTemplate, NO_GAME_NAME } = require('../src/services/regExport');
 const { onExport, replyText, TEXTS } = require('../src/bot/interactions/regExport');
+const joinerList = require('../src/services/joiners');
 const { seedWar, G } = require('./warFixture');
 const { sid } = require('./helpers');
 
@@ -28,6 +29,39 @@ function dataOf(html) {
   vm.runInNewContext(`window.XEP_DOI_DATA = ${m[1]};`, sandbox);
   return JSON.parse(JSON.stringify(sandbox.window.XEP_DOI_DATA)); // out of the vm realm (other prototypes)
 }
+
+describe('joiners with the live Discord profile', () => {
+  const roster = [{ name: 'Thiết Y' }, { name: 'Tố Vấn' }, { name: 'Huyết Hà' }].map((c) => c.name);
+  const guildWith = (people) => ({ id: 'g', members: { cache: new Map(people.map((m) => [m.id, m])) } });
+  const member = (id, displayName, roleNames) => ({
+    id,
+    displayName,
+    user: { username: 'u', globalName: displayName, bot: false },
+    roles: { cache: new Map(roleNames.map((n, i) => [`r${i}`, { id: `r${i}`, name: n }])) },
+  });
+
+  it('current Discord display name and class role win over the stored copies', () => {
+    const joiners = [
+      joiner({ id: '1', name: 'Tên game cũ', discordName: 'Tên Discord cũ', className: 'Thiết Y' }),
+      joiner({ id: '2', name: 'Không có cache', discordName: 'K', className: 'Tố Vấn' }),
+    ];
+    const out = joinerList.withLiveDiscord(joiners, guildWith([member('1', 'Tên Discord mới', ['Bang chiến', 'Huyết Hà'])]), { classes: roster });
+
+    assert.equal(out[0].name, 'Tên Discord mới');
+    assert.equal(out[0].discordName, 'Tên Discord mới');
+    assert.equal(out[0].className, 'Huyết Hà');
+    assert.equal(out[1].name, 'Không có cache');
+    assert.equal(out[1].className, 'Tố Vấn');
+  });
+
+  it('keeps the stored class when the member has no single class role, and leaves joiners alone without a cache', () => {
+    const joiners = [joiner({ id: '1', name: 'Game', discordName: 'Discord', className: 'Thiết Y' })];
+    const out = joinerList.withLiveDiscord(joiners, guildWith([member('1', 'Mới', ['Bang chiến', 'Tố Vấn', 'Huyết Hà'])]), { classes: roster });
+    assert.equal(out[0].name, 'Mới');
+    assert.equal(out[0].className, 'Thiết Y');
+    assert.deepEqual(joinerList.withLiveDiscord(joiners, null, { classes: roster }), joiners);
+  });
+});
 
 describe('regExport data', () => {
   it('maps joiners: plain class, role label ("any" = empty), note for people without a game name, sign-up order', () => {

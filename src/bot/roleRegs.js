@@ -34,6 +34,13 @@ async function onMemberRolesChange(oldMember, newMember) {
     const after = roleIdsOf(newMember);
     if (!before || !after || !changedAny(before, after)) return;
     const config = await guildConfigService.getOrCreateConfig(newMember.guild.id);
+    // Any role change can change the member's class role (Discord is the source of truth), so sync discord_members
+    // before the war / scrim role check below; only the tracked roles affect registrations and repaints.
+    try {
+      await memberSync.syncMember(newMember.guild.id, newMember, config);
+    } catch (err) {
+      console.error('[members] role sync:', err.message);
+    }
     const relevant = relevantIds(config);
     if (![...before, ...after].some((id) => before.has(id) !== after.has(id) && relevant.has(id))) return;
     const client = newMember.client || newMember.guild.client || null;
@@ -41,11 +48,6 @@ async function onMemberRolesChange(oldMember, newMember) {
       if (!regs.some((r) => r.discordId === newMember.id)) return [];
       return warService.memberEligible(config, [...after], event) ? [] : [newMember.id];
     }, 'role_lost', { capacity: capacityOf(config) });
-    try {
-      await memberSync.syncMember(newMember.guild.id, newMember, config);
-    } catch (err) {
-      console.error('[members] role sync:', err.message);
-    }
     if (!client) return;
     for (const event of await warService.listActiveEvents(newMember.guild.id)) if (event.messageId) scheduleRefresh(client, event._id);
     schedulePanelRefresh(client, newMember.guild.id);

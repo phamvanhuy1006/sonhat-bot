@@ -199,6 +199,20 @@ describe('class sync from Discord roles (Discord is the source of truth)', () =>
     ]);
   });
 
+  it('a class role change on its own (tracked war role kept) is picked up by the role change handler', async () => {
+    await cfgService.updateConfig(G, { ...CONFIG_C });
+    await memberSync.syncInfos(G, [info(classMember(1, ['r-war-a'], ['Thiết Y']))], CONFIG_C);
+    const open = await warService.createEvent({ guildId: G, title: 'Đang mở', startAt: START, deadlineAt: START });
+    await regService.upsertRegistration({ eventId: open._id, guildId: G, discordId: sid(1), displayName: 'Tên 1', status: 'join', className: 'Thiết Y' });
+
+    await onMemberRolesChange(classMember(1, ['r-war-a'], ['Thiết Y']), classMember(1, ['r-war-a'], ['Huyết Hà']));
+
+    const rows = await classOf();
+    assert.equal(rows[0].className, 'Huyết Hà');
+    const openRegs = await regService.listRegistrations(open._id);
+    assert.equal(openRegs.find((r) => r.discordId === sid(1)).className, 'Huyết Hà');
+  });
+
   it('a class role change updates the member and the active wars of the guild, but not done wars', async () => {
     await cfgService.updateConfig(G, { ...CONFIG_C });
     await memberSync.syncInfos(G, [info(classMember(1, ['r-war-a'], ['Thiết Y']))], CONFIG_C);

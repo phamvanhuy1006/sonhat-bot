@@ -946,6 +946,56 @@ describe('opening a ticket (ticket:new)', () => {
     assert.equal((await tickets.getOpenByCreator(G, CREATOR2)).no, 2);
   });
 
+  it('a deleted thread no longer traps the creator: the next ticket attempt auto-closes the old ticket and opens a new one', async () => {
+    await seed({ ticketForumChannelId: 'c-forum' });
+    const w = world();
+    w.addChannel('c-announce');
+    addForum(w);
+    const first = interaction(w, { id: CREATOR, customId: 'ticket:new:reward' });
+    await handler.handle(first.i, ['ticket', 'new', 'reward']);
+    const old = await tickets.getOpenByCreator(G, CREATOR);
+    assert.equal(old.no, 1);
+
+    w.channels.delete('thread-1'); // the creator deleted the private thread before closing
+    const second = interaction(w, { id: CREATOR, customId: 'ticket:new:reward' });
+    await handler.handle(second.i, ['ticket', 'new', 'reward']);
+    const closed = await tickets.get(G, old.id);
+    assert.equal(closed.status, 'closed');
+    assert.ok(closed.closedAt);
+    assert.equal(closed.closedBy, null);
+    assert.match(w.created[1].opts.name, /nhan-thuong-0002/);
+    assert.equal(w.created.length, 2);
+    assert.equal(w.forumPosts.length, 2);
+    const recordEdit = w.forumPosts[0].channel.edited.at(-1);
+    assert.ok(recordEdit, 'the old forum record card is updated to closed');
+    assert.match(JSON.stringify(recordEdit[1]), /Đã đóng/);
+    assert.equal((await tickets.getOpenByCreator(G, CREATOR)).no, 2);
+    assert.match(second.log.edits.at(-1).content, /Đã tạo ticket #0002/);
+  });
+
+  it('a legacy open ticket whose channel is gone is auto-closed too; a transient fetch error keeps the block', async () => {
+    await seed({ ticketForumChannelId: 'c-forum' });
+    const w = world();
+    w.addChannel('c-announce');
+    addForum(w);
+    const old = await openTicket({ channelId: 'gone-channel' });
+    const { i, log } = interaction(w, { id: CREATOR, customId: 'ticket:new:support' });
+    await handler.handle(i, ['ticket', 'new', 'support']);
+    assert.equal((await tickets.get(G, old.id)).status, 'closed');
+    assert.equal((await tickets.getOpenByCreator(G, CREATOR)).no, 2);
+    assert.match(log.edits.at(-1).content, /Đã tạo ticket #0002/);
+
+    w.client.channels.fetch = async (id) => {
+      if (id === 'thread-1') throw Object.assign(new Error('Service Unavailable'), { status: 503 });
+      return w.channels.get(id);
+    };
+    const blocked = interaction(w, { id: CREATOR, customId: 'ticket:new:support' });
+    await handler.handle(blocked.i, ['ticket', 'new', 'support']);
+    assert.equal((await tickets.getOpenByCreator(G, CREATOR)).no, 2, 'a 503 does not close the open ticket');
+    assert.equal(w.created.length, 1);
+    assert.match(blocked.log.edits.at(-1).content, /đang có ticket #0002 đang mở.*<#thread-1>/);
+  });
+
   it('uses ticketChannelId as the host channel when set; without any host channel or forum channel it asks for configuration', async () => {
     await seed({ ticketChannelId: 'c-panel', ticketForumChannelId: 'c-forum' });
     const w = world();

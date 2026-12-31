@@ -96,6 +96,19 @@ async function updateForumRecord(client, ticket) {
   }
 }
 
+// A thread/channel deleted before the ticket was closed would keep the row open forever and block its creator from ever
+// opening a new ticket: the next attempt checks the channel and closes the orphaned ticket first.
+async function ticketChannelExists(client, ticket) {
+  if (!ticket.channelId) return false;
+  try {
+    return Boolean(await client.channels.fetch(ticket.channelId, { force: true }));
+  } catch (err) {
+    if (err && (err.code === 10003 || err.status === 404)) return false;
+    console.error('[ticket] check open ticket channel:', err.message);
+    return true;
+  }
+}
+
 // Threads inherit the host channel's role permissions: every staff role needs Manage Threads there to open the private
 // threads and close (archive) them. Grants the overwrite when the role lacks it (needs Manage Roles for the bot).
 async function ensureStaffThreadAccess(client, guild, config, channel = null) {
@@ -150,7 +163,15 @@ async function onNew(interaction, kind) {
   if (!staffIds.length) {
     return fail(interaction, '⚠️ Ticket chưa được cấu hình: chưa có role nhân viên phát thưởng. Hãy báo quản lý vào /setup → 🧩 Tính năng → 🎁 Cấu hình ticket.');
   }
-  const existing = await tickets.getOpenByCreator(guildId, creatorId);
+  let existing = await tickets.getOpenByCreator(guildId, creatorId);
+  if (existing && !(await ticketChannelExists(interaction.client, existing))) {
+    const closed = await tickets.closeTicket(guildId, existing.id, null, null);
+    if (closed) {
+      await updateForumRecord(interaction.client, closed);
+      logEvent('ticket', 'auto_closed', { ...ixCtx(interaction), no: closed.no, kind: closed.kind, channel: existing.channelId || undefined, forumPost: closed.forumPostId || undefined });
+    }
+    existing = null;
+  }
   if (existing) {
     return fail(interaction, `⏳ Bạn đang có ticket ${formatNo(existing.no)} đang mở${existing.channelId ? ` tại <#${existing.channelId}>` : ''}. Hãy xong ticket đó trước khi tạo ticket mới.`);
   }

@@ -1,9 +1,11 @@
 // Reward / sponsor / support tickets: DB side + pure metadata. Channels and Discord messages live in bot/interactions/tickets.js.
 const db = require('../db');
 
+const DEFAULT_STAFF_NAME = 'Nhân viên ẩn danh';
+
 const KINDS = {
   reward: {
-    key: 'reward', label: 'Nhận thưởng', emoji: '🎁', slug: 'nhan-thuong', request: 'phần thưởng cần nhận', doneNotice: 'đã nhận xong thưởng', staffLabel: 'Nhân viên nhận thưởng',
+    key: 'reward', label: 'Nhận thưởng', emoji: '🎁', slug: 'nhan-thuong', request: 'phần thưởng cần nhận', doneNotice: 'đã nhận xong thưởng', staffLabel: DEFAULT_STAFF_NAME,
     confirmLabel: '✅ Đã nhận được', confirmedStatus: '🟢 Người tạo đã xác nhận nhận được', confirmedAtLabel: '✅ Xác nhận nhận được lúc',
     confirmedHint: '✅ Người tạo đã xác nhận nhận được — nhân viên có thể đóng ticket.', pendingHint: '-# Sau khi nhận xong, người tạo bấm **Đã nhận được** để nhân viên biết và đóng ticket.',
   },
@@ -18,6 +20,12 @@ const KINDS = {
     confirmedHint: '✅ Người tạo đã xác nhận đã được hỗ trợ — nhân viên có thể đóng ticket.', pendingHint: '-# Sau khi được hỗ trợ xong, người tạo bấm **Đã được hỗ trợ xong** để nhân viên biết và đóng ticket.',
   },
 };
+
+// Name the bot puts above an anonymous staff reply: the guild's ticketStaffName when set, else the kind's default.
+function staffLabelOf(config, kind) {
+  const custom = config && typeof config.ticketStaffName === 'string' ? config.ticketStaffName.trim() : '';
+  return custom || (KINDS[kind] || KINDS.support).staffLabel;
+}
 
 const isKind = (kind) => typeof kind === 'string' && Object.prototype.hasOwnProperty.call(KINDS, kind);
 const formatNo = (no) => `#${String(no).padStart(4, '0')}`;
@@ -115,6 +123,8 @@ async function deleteTicket(guildId, id) {
 
 module.exports = {
   KINDS,
+  DEFAULT_STAFF_NAME,
+  staffLabelOf,
   isKind,
   formatNo,
   channelName,

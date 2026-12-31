@@ -1,3 +1,4 @@
+const { PermissionFlagsBits } = require('discord.js');
 const { getOrCreateConfig, updateConfig, isOn } = require('../../services/guildConfigService');
 const { FEATURES, FEATURE_KEYS, featuresOf } = require('../../services/features');
 const warService = require('../../services/warService');
@@ -15,6 +16,8 @@ const { postOrUpdateGatePanel } = require('../gatePanel');
 const { postOrUpdateTicketPanel } = require('../ticketPanel');
 const { gateHealth, roleProblem, PROBLEM_TEXT } = require('../gateRoles');
 const { buildWelcomeModal, readWelcomeModal } = require('../ui/gateSetup');
+const { buildStaffNameModal } = require('../ui/tickets');
+const { ensureStaffThreadAccess } = require('./tickets');
 const { inboxOf } = require('./mailbox');
 const { NO_PERMISSION, eph } = require('./common');
 const { logEvent, ixCtx } = require('../../eventLog');
@@ -27,11 +30,34 @@ function mailKeyFingerprint() {
   return pem ? keyFingerprint(pem) : null;
 }
 
+// Live checks for the 🎁 ticket screen: every ticket is a private thread in the panel channel, so the bot needs the
+// thread permissions (create / post in / archive threads); Manage Roles lets it grant staff roles thread access there.
+function ticketHealth(guild) {
+  const me = guild && guild.members && guild.members.me;
+  if (!me) return [{ ok: false, text: 'Bot chưa có trong server hoặc chưa tải được thông tin của bot.' }];
+  const has = (flag) => Boolean(me.permissions && typeof me.permissions.has === 'function' && me.permissions.has(flag));
+  const threadPerms = [
+    [PermissionFlagsBits.CreatePrivateThreads, 'Tạo thread riêng tư'],
+    [PermissionFlagsBits.SendMessagesInThreads, 'Gửi tin nhắn trong thread'],
+    [PermissionFlagsBits.ManageThreads, 'Quản lý thread'],
+  ];
+  const missing = threadPerms.filter(([flag]) => !has(flag)).map(([, label]) => `**${label}**`);
+  return [
+    missing.length
+      ? { ok: false, text: `Bot thiếu quyền ${missing.join(', ')}: không tạo / đóng / lưu trữ thread ticket được.` }
+      : { ok: true, text: 'Bot có quyền Tạo thread riêng tư, Gửi tin nhắn trong thread, Quản lý thread.' },
+    has(PermissionFlagsBits.ManageRoles)
+      ? { ok: true, text: 'Bot có quyền Quản lý role: tự cấp quyền Quản lý thread cho role nhân viên ở kênh đặt bảng ticket được.' }
+      : { ok: false, text: 'Bot thiếu quyền **Quản lý role** (Manage Roles): không tự cấp quyền Quản lý thread cho role nhân viên / role quản lý được — hãy cấp tay Xem kênh, Gửi tin nhắn trong thread, Quản lý thread cho các role đó ở kênh đặt bảng ticket.' },
+  ];
+}
+
 // The /setup view with live checks: the bot's permissions in both channels, the member count of the member role (cache
 // complete only) and - when the open/locked war message is not in the announce channel - the button that moves it.
 async function setupView(interaction, config, note, view = null) {
   const guild = interaction.guild;
-  if (view === 'gn' || view === 'feat' || view === 'adv' || view === 'ticket' || view === 'ticketNotice') return buildSetupView(config, note, { guild, view });
+  if (view === 'ticket') return buildSetupView(config, note, { guild, view, health: ticketHealth(guild) });
+  if (view === 'gn' || view === 'feat' || view === 'adv' || view === 'ticketNotice') return buildSetupView(config, note, { guild, view });
   if (view === 'ev') return buildSetupView(config, note, { guild, view, watchOn: require('../client').messageContentEnabled() }); // (lazy: client.js loads this module)
   if (view === 'gate') return buildSetupView(config, note, { guild, view, health: gateHealth(config, guild) });
   if (view === 'gate2') return buildSetupView(config, note, { guild, view });
@@ -65,6 +91,11 @@ async function handle(interaction, parts) {
     const current = await getOrCreateConfig(interaction.guildId);
     if (!isAdmin(interaction.member, current, interaction.memberPermissions)) return interaction.reply(eph(NO_PERMISSION));
     return interaction.showModal(buildWelcomeModal(current, interaction.guild));
+  }
+  if (parts[1] === 'tkname') {
+    const current = await getOrCreateConfig(interaction.guildId);
+    if (!isAdmin(interaction.member, current, interaction.memberPermissions)) return interaction.reply(eph(NO_PERMISSION));
+    return interaction.showModal(buildStaffNameModal(current));
   }
   await interaction.deferUpdate();
   let config = await getOrCreateConfig(interaction.guildId);
@@ -158,16 +189,6 @@ async function handle(interaction, parts) {
       config = await updateConfig(interaction.guildId, { ticketChannelId: values[0] || null });
       logEvent('setup', 'channel_set', { ...ixCtx(interaction), select: 'tkchan', set: Boolean(values[0]) });
       break;
-    case 'tkcat':
-      view = 'ticket';
-      config = await updateConfig(interaction.guildId, { ticketCategoryId: values[0] || null });
-      logEvent('setup', 'channel_set', { ...ixCtx(interaction), select: 'tkcat', set: Boolean(values[0]) });
-      break;
-    case 'tkarch':
-      view = 'ticket';
-      config = await updateConfig(interaction.guildId, { ticketArchiveCategoryId: values[0] || null });
-      logEvent('setup', 'channel_set', { ...ixCtx(interaction), select: 'tkarch', set: Boolean(values[0]) });
-      break;
     case 'tkroles': {
       view = 'ticket';
       const roleIds = [...new Set(values)].filter(Boolean).slice(0, 10);
@@ -180,6 +201,15 @@ async function handle(interaction, parts) {
       note = await postTicketPanel(interaction, config);
       config = await getOrCreateConfig(interaction.guildId); // the stored panel ids may have changed
       break;
+    case 'tknameModal': {
+      view = 'ticket';
+      const raw = interaction.fields && typeof interaction.fields.getTextInputValue === 'function' ? interaction.fields.getTextInputValue('name') : '';
+      const name = String(raw || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+      config = await updateConfig(interaction.guildId, { ticketStaffName: name || null });
+      logEvent('setup', 'ticket_staff_name', { ...ixCtx(interaction), custom: Boolean(name) });
+      note = name ? `✅ Tên nhân viên ẩn danh: **${name}** (dùng cho mọi loại ticket khi trả lời ẩn danh).` : '✅ Đã xoá tên tuỳ chỉnh — dùng tên mặc định theo loại ticket.';
+      break;
+    }
     case 'voicechan':
     case 'voiceclear': {
       view = 'voice';
@@ -434,14 +464,19 @@ async function postEventPanel(interaction, config) {
   }
 }
 
-// Posts / refreshes the public ticket panel in ticketChannelId (or the announce channel).
+// Posts / refreshes the public ticket panel in ticketChannelId (or the announce channel) and makes sure the staff roles
+// can see / close the private threads created there.
 async function postTicketPanel(interaction, config) {
   const channelId = config.ticketChannelId || config.announceChannelId;
   if (!channelId) return '⚠️ Hãy chọn kênh đặt bảng ticket (hoặc kênh thông báo) trước.';
   try {
     const res = await postOrUpdateTicketPanel(interaction.client, config);
     logEvent('setup', 'ticket_panel_posted', { ...ixCtx(interaction), result: res.action, channel: res.channelId });
-    return res.action === 'edited' ? `✅ Đã làm mới bảng ticket ở <#${res.channelId}>.` : `✅ Đã đăng bảng ticket ở <#${res.channelId}>.`;
+    const note = res.action === 'edited' ? `✅ Đã làm mới bảng ticket ở <#${res.channelId}>.` : `✅ Đã đăng bảng ticket ở <#${res.channelId}>.`;
+    const access = await ensureStaffThreadAccess(interaction.client, interaction.guild, config);
+    if (access.granted.length) return `${note}\n✅ Đã cấp quyền Quản lý thread ở kênh đó cho role nhân viên / role quản lý để xem và đóng ticket.`;
+    if (access.warnings.length) return `${note}\n⚠️ ${access.warnings.join('\n⚠️ ')}`;
+    return note;
   } catch (err) {
     console.error('[setup] post ticket panel:', err.message);
     logEvent('setup', 'ticket_panel_posted', { ...ixCtx(interaction), result: 'error', channel: channelId, err });

@@ -196,7 +196,7 @@ function invalidPatch(patch) {
   if (has('rosterTarget') && !intIn(patch.rosterTarget, 1, defaults.officialCap)) return 'rosterTarget';
   if (has('offWarnDays') && !intIn(patch.offWarnDays, 0, 60)) return 'offWarnDays';
   if (has('classEmojis') && !(patch.classEmojis || []).every((x) => String(x.className || '').length <= 40 && (x.emoji == null || EMOJI_TOKEN.test(x.emoji)))) return 'classEmojis';
-  const maxLen = { gateGuildName: 60, gateWelcomeMember: 4000, gateWelcomeGuest: 2000 };
+  const maxLen = { gateGuildName: 60, gateWelcomeMember: 4000, gateWelcomeGuest: 2000, ticketStaffName: 40 };
   for (const [k, n] of Object.entries(maxLen)) if (has(k) && patch[k] != null && String(patch[k]).length > n) return k;
   if (has('schedule') && patch.schedule) {
     const sc = patch.schedule;
@@ -285,13 +285,13 @@ function defaultConfig(guildId) {
     gateGuildName: null,
     gateWelcomeMember: null,
     gateWelcomeGuest: null,
-    ticketChannelId: null, // where the public ticket panel is posted (falls back to announceChannelId)
+    ticketChannelId: null, // host channel of the public ticket panel and every ticket thread (falls back to announceChannelId)
     ticketNoticeChannelId: null, // where ticket close notices go (falls back to announceChannelId)
     ticketPanelChannelId: null,
     ticketPanelMessageId: null,
-    ticketCategoryId: null, // parent category for new ticket channels
-    ticketArchiveCategoryId: null, // where closed tickets are moved
+    ticketArchiveCategoryId: null, // legacy: where closed channel tickets were moved (thread tickets are archived in place)
     ticketStaffRoleIds: [], // roles that handle tickets (adminRoleIds always count too)
+    ticketStaffName: null, // custom name shown above anonymous staff replies (null = per-kind default)
     offWarnDays: 5,
     rosterTarget: defaults.rosterTarget,
     groupCount: defaults.groupCount,

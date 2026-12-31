@@ -4,7 +4,7 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, ContainerBuilder, ModalBuilder, LabelBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
 const { textDisplay, separator, v2Payload } = require('./common');
 const { discordTs } = require('../../utils/time');
-const { KINDS, formatNo, formatVnd } = require('../../services/ticketService');
+const { KINDS, DEFAULT_STAFF_NAME, staffLabelOf, formatNo, formatVnd } = require('../../services/ticketService');
 
 const BOARD_COLOR = 0x5865f2;
 const OPEN_COLOR = 0x2ecc71;
@@ -67,11 +67,11 @@ function buildTicketChannelPanel(ticket) {
   if (closed) {
     if (ticket.closedAt) lines.push(`🔒 Đóng lúc: ${ts(ticket.closedAt)}${ticket.closedBy ? ` bởi <@${ticket.closedBy}>` : ''}`);
     lines.push('');
-    lines.push('-# Ticket đã đóng. Kênh được giữ lại để quản lý đối chiếu khi cần.');
+    lines.push('-# Ticket đã đóng. Thread được lưu trữ để quản lý đối chiếu khi cần.');
     if (ticket.channelId) lines.push(`#${k.emoji} Ticket ${formatNo(ticket.no)} đã đóng.`);
   } else {
     lines.push('');
-    lines.push(`👉 Hãy gửi **ID game + tên nhân vật (ING) + ${k.request}** tại kênh này. Nhân viên sẽ phản hồi tại kênh này.`);
+    lines.push(`👉 Hãy gửi **ID game + tên nhân vật (ING) + ${k.request}** trong thread này. Nhân viên sẽ phản hồi tại đây.`);
     lines.push(confirmed ? k.confirmedHint : k.pendingHint);
   }
   const container = new ContainerBuilder()
@@ -90,16 +90,36 @@ function buildTicketChannelPanel(ticket) {
 }
 
 // Staff modal for an anonymous reply: the bot posts the text under a generic staff name (no manager name / avatar).
-function buildSayModal(ticket) {
-  const k = KINDS[ticket.kind] || KINDS.support;
+function buildSayModal(ticket, config = null) {
+  const staffLabel = staffLabelOf(config, ticket.kind);
   return new ModalBuilder()
     .setCustomId(`ticket:sayModal:${ticket.id}`)
     .setTitle(`Nhắn ẩn danh · Ticket ${formatNo(ticket.no)}`)
     .addLabelComponents(
       new LabelBuilder()
         .setLabel('Nội dung gửi người tạo ticket')
-        .setDescription(`Bot gửi dưới tên "${k.staffLabel}" — người tạo không thấy tên quản lý.`)
+        .setDescription(`Bot gửi dưới tên "${staffLabel}" — người tạo không thấy tên quản lý.`)
         .setTextInputComponent(new TextInputBuilder().setCustomId('text').setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(1500))
+    );
+}
+
+// /setup → 🎁 ticket screen: the name shown above anonymous staff replies. Empty = per-kind default.
+function buildStaffNameModal(config) {
+  const input = new TextInputBuilder()
+    .setCustomId('name')
+    .setStyle(TextInputStyle.Short)
+    .setRequired(false)
+    .setMaxLength(40)
+    .setPlaceholder(DEFAULT_STAFF_NAME);
+  if (config && config.ticketStaffName) input.setValue(String(config.ticketStaffName).slice(0, 40));
+  return new ModalBuilder()
+    .setCustomId('setup:tknameModal')
+    .setTitle('Tên nhân viên ẩn danh')
+    .addLabelComponents(
+      new LabelBuilder()
+        .setLabel('Tên hiển thị khi nhân viên trả lời ẩn danh')
+        .setDescription(`Để trống = dùng tên mặc định theo loại ticket (Nhận thưởng: "${KINDS.reward.staffLabel}").`)
+        .setTextInputComponent(input)
     );
 }
 
@@ -119,4 +139,4 @@ function buildCloseModal(ticket) {
     );
 }
 
-module.exports = { buildTicketBoard, buildTicketChannelPanel, buildSayModal, buildCloseModal };
+module.exports = { buildTicketBoard, buildTicketChannelPanel, buildSayModal, buildCloseModal, buildStaffNameModal };

@@ -16,6 +16,7 @@ const { truncate, textDisplay, separator, v2Payload } = require('./common');
 const { missingLine } = require('../eventStats');
 const { headcountLines } = require('../../services/headcountService');
 const { isOn, FEATURES, enabledLine } = require('../../services/features');
+const { KINDS } = require('../../services/ticketService');
 
 const PANEL_COLOR = 0x9b59b6;
 
@@ -393,21 +394,16 @@ function buildFeaturesSetupView(config, note) {
   };
 }
 
-// The 🎁 Cấu hình ticket screen (ctx.view === 'ticket'): where the public panel goes, the ticket / archive categories, and
+// The 🎁 Cấu hình ticket screen (ctx.view === 'ticket'): the channel holding the public panel and every ticket thread, and
 // the staff roles allowed to read and answer tickets (the admin roles always can).
 function buildTicketSetupView(config, note, ctx = {}) {
   const panelChan = new ChannelSelectMenuBuilder()
     .setCustomId('setup:tkchan')
-    .setPlaceholder('Kênh đặt bảng ticket (để trống = kênh thông báo)')
+    .setPlaceholder('Kênh đặt bảng ticket và chứa thread ticket (để trống = kênh thông báo)')
     .setChannelTypes(ChannelType.GuildText)
     .setMinValues(0)
     .setMaxValues(1);
   if (config.ticketChannelId) panelChan.setDefaultChannels(config.ticketChannelId);
-  const catSelect = (customId, placeholder, current) => {
-    const menu = new ChannelSelectMenuBuilder().setCustomId(customId).setPlaceholder(placeholder).setChannelTypes(ChannelType.GuildCategory).setMinValues(0).setMaxValues(1);
-    if (current) menu.setDefaultChannels(current);
-    return menu;
-  };
   const staffSelect = new RoleSelectMenuBuilder()
     .setCustomId('setup:tkroles')
     .setPlaceholder('Role nhân viên xử lý ticket (role quản lý luôn được)')
@@ -415,7 +411,6 @@ function buildTicketSetupView(config, note, ctx = {}) {
     .setMaxValues(10);
   const staffIds = config.ticketStaffRoleIds || [];
   if (staffIds.length) staffSelect.setDefaultRoles(staffIds.slice(0, 10));
-  const catLine = (label, id) => (id ? `✅ ${label}: <#${id}>` : `⚪ ${label}: _chưa chọn_`);
   const panelLine = config.ticketChannelId
     ? channelLine('Kênh đặt bảng ticket', config.ticketChannelId, ctx.guild)
     : config.announceChannelId
@@ -426,31 +421,35 @@ function buildTicketSetupView(config, note, ctx = {}) {
     : config.announceChannelId
       ? `⚪ Kênh thông báo ticket: _dùng kênh thông báo chung_ (<#${config.announceChannelId}>)`
       : '⚠️ Kênh thông báo ticket: _chưa chọn_ (chọn kênh riêng hoặc chọn kênh thông báo ở màn chính)';
+  const staffName = config.ticketStaffName
+    ? `**${config.ticketStaffName}** (dùng cho mọi loại ticket)`
+    : `_mặc định_ (Nhận thưởng: "${KINDS.reward.staffLabel}", Hỗ trợ: "${KINDS.support.staffLabel}", Tài trợ: "${KINDS.sponsor.staffLabel}")`;
   const lines = [
     '**🎁 Ticket nhận thưởng**',
-    'Thành viên bấm nút ở bảng công khai → bot tạo kênh riêng, chỉ người tạo + role nhân viên + role quản lý + bot đọc được.',
-    'Trong kênh, người tạo gửi ID game + tên nhân vật (ING) + yêu cầu. Nhân viên trả lời ẩn danh và đóng ticket khi xong.',
-    'Đóng ticket: người tạo không thấy kênh nữa, kênh được đổi tên `archive-…` và giữ lại để quản lý đối chiếu; kênh thông báo ticket nhận tin "đã nhận xong…".',
+    'Thành viên bấm nút ở bảng công khai → bot tạo một thread riêng tư ngay trong kênh đặt bảng ticket, chỉ người tạo + role nhân viên + role quản lý (có quyền Quản lý thread) + bot đọc được.',
+    'Trong thread, người tạo gửi ID game + tên nhân vật (ING) + yêu cầu. Nhân viên trả lời ẩn danh và đóng ticket khi xong.',
+    'Đóng ticket: người tạo bị gỡ khỏi thread, thread đổi tên `archive-…` rồi khoá + lưu trữ (biến mất khỏi danh sách kênh); quản lý xem lại trong danh sách thread đã lưu trữ. Kênh thông báo ticket nhận tin "đã nhận xong…".',
     panelLine,
     noticeLine,
-    catLine('Nhóm kênh ticket mới', config.ticketCategoryId),
-    catLine('Nhóm lưu trữ ticket đã đóng', config.ticketArchiveCategoryId),
     `✅ Role nhân viên ticket: ${staffIds.length ? staffIds.map((id) => `<@&${id}>`).join(' ') : '_chưa chọn_'}`,
     `✅ Role quản lý (luôn xử lý được ticket): ${config.adminRoleIds.length ? config.adminRoleIds.map((id) => `<@&${id}>`).join(' ') : '_chỉ người có quyền Quản lý máy chủ_'}`,
-    '-# Chọn nhóm kênh riêng tư (không cho @everyone xem) để ticket không lộ với người ngoài.',
+    `✏️ Tên nhân viên ẩn danh: ${staffName}`,
+    '-# Bấm 📌 Đăng / làm mới bảng ticket sẽ tự cấp quyền Xem kênh + Gửi tin nhắn trong thread + Quản lý thread cho role nhân viên / role quản lý ở kênh đặt bảng ticket (bot cần quyền Quản lý role).',
   ];
+  if (ctx.health && ctx.health.length) {
+    lines.push('', '**Kiểm tra**', ...ctx.health.map((h) => (/^(-#|ℹ️)/.test(h.text) ? h.text : `${h.ok ? '✅' : '⚠️'} ${h.text}`)));
+  }
   if (note) lines.push('', note);
   return {
     content: truncate(lines.join('\n'), 2000),
     allowedMentions: { parse: [] },
     components: [
       new ActionRowBuilder().addComponents(panelChan),
-      new ActionRowBuilder().addComponents(catSelect('setup:tkcat', 'Nhóm kênh chứa ticket mới (để trống = không nhóm)', config.ticketCategoryId)),
-      new ActionRowBuilder().addComponents(catSelect('setup:tkarch', 'Nhóm lưu trữ ticket đã đóng (để trống = giữ nguyên)', config.ticketArchiveCategoryId)),
       new ActionRowBuilder().addComponents(staffSelect),
       new ActionRowBuilder().addComponents(
         button('setup:tkpost', '📌 Đăng / làm mới bảng ticket', ButtonStyle.Success),
         button('setup:tknotice', '📢 Kênh thông báo ticket', ButtonStyle.Secondary),
+        button('setup:tkname', '✏️ Tên nhân viên ẩn danh', ButtonStyle.Secondary),
         button('setup:tkback', '↩ Tính năng', ButtonStyle.Secondary)
       ),
     ],

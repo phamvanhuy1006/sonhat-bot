@@ -1,12 +1,12 @@
 // Reward / sponsor / support tickets (customId prefix ticket:*, see services/ticketService.js and ui/tickets.js):
-//   ticket:new:<kind>       member opens a private ticket channel (gated by the 🎁 Ticket feature)
+//   ticket:new:<kind>       member opens a private ticket thread in the panel channel (gated by the 🎁 Ticket feature)
 //   ticket:confirm:<id>     the ticket creator confirms they received it
 //   ticket:say:<id>         staff opens the anonymous reply modal (ticket:sayModal:<id> submits it)
 //   ticket:close:<id>       staff closes reward/support tickets; sponsor tickets open ticket:closeModal:<id> (asks the amount received)
 const { ChannelType, OverwriteType, PermissionFlagsBits, MessageFlags } = require('discord.js');
 const db = require('../../db');
 const tickets = require('../../services/ticketService');
-const { KINDS, isKind, formatNo, channelName, archiveName, staffRoleIds, formatVnd, parseVnd } = tickets;
+const { KINDS, isKind, formatNo, channelName, archiveName, staffRoleIds, staffLabelOf, formatVnd, parseVnd } = tickets;
 const { getConfigOrDefault } = require('../../services/guildConfigService');
 const { buildTicketChannelPanel, buildSayModal, buildCloseModal } = require('../ui/tickets');
 const { v2Create } = require('../ui/common');
@@ -17,11 +17,18 @@ const { logEvent, ixCtx } = require('../../eventLog');
 
 const NO_MENTIONS = { parse: [] };
 const ID_RE = /^[0-9a-f]{24}$/;
+const THREAD_WEEK = 10080;
+// Permissions a staff role needs on the host channel to see every private ticket thread, reply and close (archive) it.
+const THREAD_STAFF_ACCESS = {
+  ViewChannel: true,
+  SendMessages: true,
+  SendMessagesInThreads: true,
+  ManageThreads: true,
+  ReadMessageHistory: true,
+  AttachFiles: true,
+  EmbedLinks: true,
+};
 const fail = (interaction, content) => interaction.editReply({ content, allowedMentions: NO_MENTIONS });
-
-function botIdOf(interaction) {
-  return (interaction.client && interaction.client.user && interaction.client.user.id) || (interaction.guild && interaction.guild.members && interaction.guild.members.me && interaction.guild.members.me.id);
-}
 
 function isTicketStaff(interaction, config) {
   if (isAdmin(interaction.member, config, interaction.memberPermissions)) return true;
@@ -29,21 +36,52 @@ function isTicketStaff(interaction, config) {
   return ((config && config.ticketStaffRoleIds) || []).some((id) => roles.has(id));
 }
 
-// The new channel's overwrites: nobody sees it except the creator, the staff roles and the bot itself.
-function channelOverwrites(guild, { creatorId, staffIds, botId }) {
-  const everyoneId = (guild.roles && guild.roles.everyone && guild.roles.everyone.id) || guild.id;
-  const read = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks, PermissionFlagsBits.AttachFiles, PermissionFlagsBits.ReadMessageHistory];
-  const list = [
-    { id: everyoneId, type: OverwriteType.Role, allow: [], deny: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] },
-    { id: creatorId, type: OverwriteType.Member, allow: read, deny: [] },
-  ];
-  for (const id of staffIds) list.push({ id, type: OverwriteType.Role, allow: read, deny: [] });
-  if (botId) list.push({ id: botId, type: OverwriteType.Member, allow: [...read, PermissionFlagsBits.ManageChannels, PermissionFlagsBits.ManageMessages], deny: [] });
-  return list;
+function isThreadChannel(channel) {
+  return Boolean(channel && typeof channel.isThread === 'function' && channel.isThread());
 }
 
-function ticketTopic(ticket, kind) {
-  return `Ticket ${formatNo(ticket.no)} · ${KINDS[kind].label} · người tạo ${ticket.creatorId}`;
+// Threads inherit the host channel's role permissions: every staff role needs Manage Threads there to open the private
+// threads and close (archive) them. Grants the overwrite when the role lacks it (needs Manage Roles for the bot).
+async function ensureStaffThreadAccess(client, guild, config, channel = null) {
+  const granted = [];
+  const warnings = [];
+  const everyoneId = (guild && guild.roles && guild.roles.everyone && guild.roles.everyone.id) || (guild && guild.id);
+  const roleIds = staffRoleIds(config).filter((id) => id !== everyoneId);
+  if (!roleIds.length) return { granted, warnings };
+  let host = channel;
+  if (!host) {
+    const channelId = config.ticketChannelId || config.announceChannelId;
+    if (!channelId) return { granted, warnings };
+    try {
+      host = await client.channels.fetch(channelId);
+    } catch (err) {
+      return { granted, warnings: ['Không tìm thấy kênh đặt bảng ticket để cấp quyền thread cho nhân viên.'] };
+    }
+  }
+  const failed = [];
+  for (const roleId of roleIds) {
+    let has = false;
+    try {
+      const perms = typeof host.permissionsFor === 'function' ? host.permissionsFor(roleId) : null;
+      has = Boolean(perms && typeof perms.has === 'function' && perms.has(PermissionFlagsBits.ManageThreads));
+    } catch (err) {
+      has = false;
+    }
+    if (has) continue;
+    try {
+      await host.permissionOverwrites.edit(roleId, THREAD_STAFF_ACCESS, { type: OverwriteType.Role });
+      granted.push(roleId);
+    } catch (err) {
+      console.error('[ticket] staff thread access:', err.message);
+      failed.push(roleId);
+    }
+  }
+  if (failed.length) {
+    warnings.push(
+      `Không cấp được quyền Quản lý thread trên kênh <#${host.id}> cho role ${failed.map((id) => `<@&${id}>`).join(' ')} (bot cần quyền Quản lý role và role bot cao hơn). Hãy cấp tay cho role đó ở kênh đặt bảng ticket: Xem kênh, Gửi tin nhắn trong thread, Quản lý thread.`
+    );
+  }
+  return { granted, warnings };
 }
 
 async function onNew(interaction, kind) {
@@ -60,6 +98,10 @@ async function onNew(interaction, kind) {
   if (existing) {
     return fail(interaction, `⏳ Bạn đang có ticket ${formatNo(existing.no)} đang mở${existing.channelId ? ` tại <#${existing.channelId}>` : ''}. Hãy xong ticket đó trước khi tạo ticket mới.`);
   }
+  const hostId = config.ticketChannelId || config.announceChannelId;
+  if (!hostId) {
+    return fail(interaction, '⚠️ Ticket chưa được cấu hình: chưa chọn kênh đặt bảng ticket. Hãy báo quản lý vào /setup → 🧩 Tính năng → 🎁 Cấu hình ticket.');
+  }
   let ticket;
   try {
     ticket = await tickets.createTicket({ guildId, kind, creatorId });
@@ -70,31 +112,36 @@ async function onNew(interaction, kind) {
     }
     throw err;
   }
-  let channel = null;
+  let host = null;
+  let thread = null;
   try {
-    channel = await interaction.guild.channels.create({
+    host = await interaction.client.channels.fetch(hostId);
+    if (!host || !host.threads || typeof host.threads.create !== 'function') throw new Error('kênh đặt bảng ticket không hỗ trợ thread');
+    thread = await host.threads.create({
       name: channelName(kind, ticket.no),
-      type: ChannelType.GuildText,
-      topic: ticketTopic(ticket, kind),
-      parent: config.ticketCategoryId || undefined,
-      permissionOverwrites: channelOverwrites(interaction.guild, { creatorId, staffIds, botId: botIdOf(interaction) }),
+      type: ChannelType.PrivateThread,
+      invitable: false,
+      autoArchiveDuration: THREAD_WEEK,
     });
-    const panel = await channel.send(v2Create(buildTicketChannelPanel(ticket)));
-    ticket = await tickets.setChannel(guildId, ticket.id, channel.id, panel && panel.id);
+    await thread.members.add(creatorId);
+    const panel = await thread.send(v2Create(buildTicketChannelPanel(ticket)));
+    ticket = await tickets.setChannel(guildId, ticket.id, thread.id, panel && panel.id);
   } catch (err) {
-    if (channel && typeof channel.delete === 'function') {
+    if (thread && typeof thread.delete === 'function') {
       try {
-        await channel.delete();
+        await thread.delete();
       } catch (delErr) {
-        console.error('[ticket] cleanup channel:', delErr.message);
+        console.error('[ticket] cleanup thread:', delErr.message);
       }
     }
     await tickets.deleteTicket(guildId, ticket.id).catch((delErr) => console.error('[ticket] cleanup row:', delErr.message));
-    logEvent('ticket', 'create_failed', { ...ixCtx(interaction), kind, err });
-    return fail(interaction, '❌ Không tạo được kênh ticket. Hãy báo quản lý kiểm tra quyền của bot (Quản lý kênh, Tạo kênh).');
+    logEvent('ticket', 'create_failed', { ...ixCtx(interaction), kind, host: hostId, channel: thread && thread.id, err });
+    return fail(interaction, '❌ Không tạo được thread ticket trong kênh đặt bảng. Hãy báo quản lý kiểm tra quyền của bot ở kênh đó (Tạo thread riêng tư, Gửi tin nhắn trong thread, Quản lý thread).');
   }
-  logEvent('ticket', 'created', { ...ixCtx(interaction), kind, no: ticket.no, channel: channel.id });
-  return fail(interaction, `✅ Đã tạo ticket ${formatNo(ticket.no)} (${KINDS[kind].label}) tại <#${channel.id}>.\nHãy gửi **ID game + tên nhân vật (ING) + ${KINDS[kind].request}** trong kênh đó.`);
+  const access = await ensureStaffThreadAccess(interaction.client, interaction.guild, config, host);
+  logEvent('ticket', 'created', { ...ixCtx(interaction), kind, no: ticket.no, channel: thread.id, granted: access.granted.length || undefined });
+  const warn = access.warnings.length ? `\n⚠️ ${access.warnings.join('\n⚠️ ')}` : '';
+  return fail(interaction, `✅ Đã tạo ticket ${formatNo(ticket.no)} (${KINDS[kind].label}) tại <#${thread.id}>.\nHãy gửi **ID game + tên nhân vật (ING) + ${KINDS[kind].request}** trong thread đó.${warn}`);
 }
 
 async function onConfirm(interaction, id) {
@@ -119,7 +166,7 @@ async function onSay(interaction, id) {
   const ticket = ID_RE.test(id) ? await tickets.get(interaction.guildId, id) : null;
   if (!ticket) return interaction.reply(eph('❌ Ticket không tồn tại.'));
   if (ticket.status !== 'open') return interaction.reply(eph(`🔒 Ticket ${formatNo(ticket.no)} đã đóng.`));
-  return interaction.showModal(buildSayModal(ticket));
+  return interaction.showModal(buildSayModal(ticket, config));
 }
 
 async function onSaySubmit(interaction, id) {
@@ -132,17 +179,17 @@ async function onSaySubmit(interaction, id) {
   const raw = interaction.fields && typeof interaction.fields.getTextInputValue === 'function' ? interaction.fields.getTextInputValue('text') : '';
   const text = String(raw || '').trim();
   if (!text) return fail(interaction, '⚠️ Chưa nhập nội dung.');
-  if (!ticket.channelId) return fail(interaction, '❌ Không tìm thấy kênh ticket.');
+  if (!ticket.channelId) return fail(interaction, '❌ Không tìm thấy thread ticket.');
   const k = KINDS[ticket.kind] || KINDS.support;
   let channel;
   try {
     channel = await interaction.client.channels.fetch(ticket.channelId);
     // Sent by the bot under a generic staff title: the creator never sees which manager wrote it.
-    await channel.send({ content: `${k.emoji} **${k.staffLabel}:**\n${defang(text)}`, allowedMentions: NO_MENTIONS });
+    await channel.send({ content: `${k.emoji} **${staffLabelOf(config, ticket.kind)}:**\n${defang(text)}`, allowedMentions: NO_MENTIONS });
   } catch (err) {
     console.error('[ticket] anonymous message:', err.message);
     logEvent('ticket', 'say_failed', { ...ixCtx(interaction), no: ticket.no, channel: ticket.channelId, err });
-    return fail(interaction, '❌ Không gửi được tin nhắn vào kênh ticket. Kiểm tra quyền của bot.');
+    return fail(interaction, '❌ Không gửi được tin nhắn vào thread ticket. Kiểm tra quyền của bot.');
   }
   logEvent('ticket', 'staff_message', { ...ixCtx(interaction), no: ticket.no, kind: ticket.kind });
   return fail(interaction, `✅ Đã gửi ẩn danh vào ticket ${formatNo(ticket.no)}.`);
@@ -160,16 +207,41 @@ async function closeCore(interaction, config, found, amountVnd) {
     try {
       channel = await interaction.client.channels.fetch(closed.channelId);
     } catch (err) {
-      warnings.push('Không tìm thấy kênh ticket để lưu trữ.');
+      warnings.push('Không tìm thấy thread / kênh ticket để lưu trữ.');
       logEvent('ticket', 'channel_missing', { ...ixCtx(interaction), no: closed.no, channel: closed.channelId, err });
     }
   }
-  if (channel) {
-    // Hide from the creator first: that is the member-visible part of closing.
+  // Thread tickets are archived only after the panel message is edited (archived threads are read-only): the caller
+  // runs archive() once the panel is updated. Legacy channel tickets are closed right here.
+  let archive = null;
+  if (isThreadChannel(channel)) {
+    try {
+      await channel.members.remove(closed.creatorId);
+    } catch (err) {
+      warnings.push('Không gỡ được người tạo khỏi thread (bot thiếu quyền Quản lý thread) — người tạo vẫn có thể thấy thread.');
+      logEvent('ticket', 'hide_failed', { ...ixCtx(interaction), no: closed.no, channel: channel.id, err });
+    }
+    try {
+      if (typeof channel.setName === 'function') await channel.setName(archiveName(closed.kind, closed.no));
+    } catch (err) {
+      warnings.push('Không đổi tên được thread lưu trữ.');
+      logEvent('ticket', 'rename_failed', { ...ixCtx(interaction), no: closed.no, channel: channel.id, err });
+    }
+    archive = async () => {
+      try {
+        await channel.edit({ locked: true, archived: true });
+        return [];
+      } catch (err) {
+        logEvent('ticket', 'archive_failed', { ...ixCtx(interaction), no: closed.no, channel: channel.id, err });
+        return ['Không khoá / lưu trữ được thread ticket (bot thiếu quyền Quản lý thread) — thread vẫn đang mở.'];
+      }
+    };
+  } else if (channel) {
+    // Legacy channel tickets created before the thread switch: old overwrite logic, still hidden + moved to the archive category.
     try {
       await channel.permissionOverwrites.edit(closed.creatorId, { ViewChannel: false, SendMessages: false }, { type: OverwriteType.Member });
     } catch (err) {
-      warnings.push('Không ẩn được kênh khỏi người tạo (bot thiếu Quản lý kênh) — người tạo vẫn có thể thấy kênh.');
+      warnings.push('Không ẩn được kênh khỏi người tạo (bot thiếu quyền Quản lý role / Quản lý kênh, hoặc role của bot thấp hơn người tạo) — người tạo vẫn có thể thấy kênh.');
       logEvent('ticket', 'hide_failed', { ...ixCtx(interaction), no: closed.no, channel: channel.id, err });
     }
     if (everyoneId) {
@@ -225,7 +297,7 @@ async function closeCore(interaction, config, found, amountVnd) {
     }
   }
   logEvent('ticket', 'closed', { ...ixCtx(interaction), no: closed.no, kind: closed.kind, channel: closed.channelId, notified, noticeChannel: noticeChannelId || undefined, amountVnd: closed.amountVnd || undefined });
-  return { closed, channel, warnings, notified };
+  return { closed, channel, warnings, notified, archive };
 }
 
 async function onClose(interaction, id) {
@@ -246,6 +318,7 @@ async function onClose(interaction, id) {
   } catch (err) {
     console.error('[ticket] panel after close:', err.message);
   }
+  if (res.archive) res.warnings.push(...(await res.archive()));
   if (res.warnings.length) {
     try {
       await interaction.followUp(eph(`⚠️ Đã đóng ticket ${formatNo(res.closed.no)} nhưng:\n- ${res.warnings.join('\n- ')}`, { allowedMentions: NO_MENTIONS }));
@@ -273,10 +346,11 @@ async function onCloseSubmit(interaction, id) {
     try {
       await res.channel.messages.edit(res.closed.messageId, buildTicketChannelPanel(res.closed));
     } catch (err) {
-      warnings.push('Không cập nhật được bảng ticket trong kênh.');
+      warnings.push('Không cập nhật được bảng ticket.');
       console.error('[ticket] panel after close:', err.message);
     }
   }
+  if (res.archive) warnings.push(...(await res.archive()));
   if (warnings.length) return fail(interaction, `⚠️ Đã đóng ticket ${formatNo(res.closed.no)} nhưng:\n- ${warnings.join('\n- ')}`);
   return fail(interaction, `✅ Đã đóng ticket ${formatNo(res.closed.no)}${res.notified === 'sent' ? ' và đã gửi thông báo' : ''}.`);
 }
@@ -302,4 +376,4 @@ async function handle(interaction, parts) {
   }
 }
 
-module.exports = { handle, isTicketStaff, channelOverwrites };
+module.exports = { handle, isTicketStaff, ensureStaffThreadAccess, isThreadChannel };

@@ -31,7 +31,8 @@ function whenOf(date) {
 // linkGroups: [[discord id]] of the Tuyến Khiên groups among the joiners (joiners.linkGroupsOf).
 // preset: a lineup the file carries (the board's snapshot shape), used until the manager changes something.
 // -> the window.XEP_DOI_DATA object. Joiners keep their sign-up order; a class the guild no longer lists still gets an entry (grey).
-// Each member: { id, name, cls, role (the role's label, '' for "any"), wish? (the role key: the board's default task), note? }.
+// Each member: { id, name, cls, role (the role's label, '' for "any"), wish? (the role key: the board's default task),
+// note?, reserve? (true for the 🪑 Dự bị list) }.
 function buildExportData({ war, joiners, classes = [], layout, needs = [], linkGroups = [], preset = null }) {
   const byName = new Map();
   for (const c of classes) byName.set(c.name, { tag: c.tag || c.name.slice(0, 2).toUpperCase(), color: c.color || '#999999', icon: c.icon || null });
@@ -44,6 +45,7 @@ function buildExportData({ war, joiners, classes = [], layout, needs = [], linkG
     const m = { id: String(j.id), name: j.name, cls, role };
     if (wish !== 'any') m.wish = wish;
     if (!j.linked) m.note = NO_GAME_NAME;
+    if (j.reserve) m.reserve = true;
     return m;
   });
   const used = new Set(members.map((m) => m.cls));

@@ -23,10 +23,10 @@ const TEXTS = {
 };
 
 // The reply text above the file.
-function replyText({ event, joiners, classCount, now }) {
+function replyText({ event, joiners, reserves = 0, classCount, now }) {
   const lines = [`📋 **Dữ liệu đăng ký · ${event.title}**`];
   if (event.status === 'open') lines.push(TEXTS.notLocked);
-  lines.push(`${joiners} người Tham gia (không gồm người vắng) · ${classCount} phái`, TEXTS.howTo);
+  lines.push(`${joiners} người Tham gia${reserves ? ` · ${reserves} dự bị` : ''} (không gồm người vắng) · ${classCount} phái`, TEXTS.howTo);
   lines.push(`-# Danh sách lấy lúc ${discordTs(now, 't')}. Ai đổi Tham gia / Vắng sau đó thì bấm lại nút để lấy bản mới.`);
   return lines.join('\n');
 }
@@ -90,14 +90,16 @@ async function onExport(interaction, config, { fetchFn = globalThis.fetch, now =
   if (!event || event.guildId !== interaction.guildId) return interaction.editReply(TEXTS.noEvent);
   const joiners = await joinerList.listJoiners(event._id);
   if (!joiners.length) return interaction.editReply(TEXTS.nobody);
+  const reserveCount = joiners.filter((j) => j.reserve).length;
+  const joinCount = joiners.length - reserveCount;
   try {
     const classes = await classesOf(interaction.guild, config, fetchFn);
     const liveJoiners = joinerList.withLiveDiscord(joiners, interaction.guild, config);
     const data = buildExportData({ war: event, joiners: liveJoiners, classes, layout: layoutOf(config), needs: [defaults.healerClass, defaults.tankClass], linkGroups: joinerList.linkGroupsOf(joiners) });
     const html = buildHtml(data);
     const file = new AttachmentBuilder(Buffer.from(html, 'utf8'), { name: fileNameOf(event) });
-    logEvent('admin', 'reg_export', { ...ixCtx(interaction), eid: String(event._id), joiners: joiners.length, status: event.status });
-    return interaction.editReply({ content: replyText({ event, joiners: joiners.length, classCount: Object.keys(data.classes).length, now }), files: [file] });
+    logEvent('admin', 'reg_export', { ...ixCtx(interaction), eid: String(event._id), joiners: joinCount, reserves: reserveCount || undefined, status: event.status });
+    return interaction.editReply({ content: replyText({ event, joiners: joinCount, reserves: reserveCount, classCount: Object.keys(data.classes).length, now }), files: [file] });
   } catch (err) {
     console.error('[regexp] export failed:', err && err.message);
     logEvent('admin', 'reg_export_error', { ...ixCtx(interaction), eid: String(event._id), err });

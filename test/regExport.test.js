@@ -84,6 +84,19 @@ describe('regExport data', () => {
     assert.equal(data.classes['Thiết Y'].icon, 'data:image/png;base64,AAAA');
   });
 
+  it('marks people from the reserve list with reserve: true, keeping sign-up order', () => {
+    const data = buildExportData({
+      war: WAR,
+      joiners: [joiner(), joiner({ id: '2', name: 'Dự bị', reserve: true, className: 'Thiết Y', rolePref: 'any' })],
+      classes: CLASSES,
+      layout: LAYOUT,
+    });
+    assert.deepEqual(data.members, [
+      { id: '1', name: 'Bánh Ngọt', cls: 'Tố Vấn', role: 'Công', wish: 'cong' },
+      { id: '2', name: 'Dự bị', cls: 'Thiết Y', role: '', reserve: true },
+    ]);
+  });
+
   it('Tuyến Khiên groups: as strings, only joiners, groups of 2 or more', () => {
     const joiners = ['1', '2', '3'].map((id) => joiner({ id, name: `N${id}` }));
     const data = buildExportData({ war: WAR, joiners, classes: CLASSES, layout: LAYOUT, linkGroups: [[1, '2', '99'], ['3', '98']] });
@@ -149,6 +162,8 @@ describe('regExport reply text', () => {
     assert.ok(!locked.includes(TEXTS.notLocked));
     const open = replyText({ event: { title: WAR.title, status: 'open' }, joiners: 31, classCount: 8, now });
     assert.equal(open.split('\n')[1], TEXTS.notLocked);
+    const withReserve = replyText({ event: { title: WAR.title, status: 'locked' }, joiners: 60, reserves: 3, classCount: 8, now });
+    assert.match(withReserve, /60 người Tham gia · 3 dự bị \(không gồm người vắng\) · 8 phái/);
   });
 });
 
@@ -207,5 +222,25 @@ describe('adm:regexp handler', () => {
     assert.equal(data.members.find((m) => m.id === ids[1]).wish, undefined);
     assert.deepEqual(data.linkGroups.map((g) => [...g].sort()), [[ids[1], ids[2]].sort()]);
     assert.ok(warId);
+  });
+
+  it('includes the reserve list marked as reserve; absent people are still left out', async () => {
+    const { warId } = await seedWar({ classes: ['🛡️ Thiết Y', '💉 Tố Vấn'] });
+    await reg.upsertRegistration({ eventId: warId, guildId: G, discordId: sid(50), displayName: 'Vắng', status: 'absent', className: '💉 Tố Vấn' });
+    const reserve = await reg.upsertRegistration({ eventId: warId, guildId: G, discordId: sid(60), displayName: 'Dự bị', status: 'reserve', className: '🛡️ Thiết Y', capacity: 2 });
+    assert.equal(reserve.status, 'reserve');
+    const ix = interactionFor();
+    await onExport(ix, CONFIG, { fetchFn: async () => ({ ok: false }) });
+    assert.match(ix.replies[0].content, /2 người Tham gia · 1 dự bị \(không gồm người vắng\) · 2 phái/);
+    const data = dataOf(ix.replies[0].files[0].attachment.toString('utf8'));
+    assert.deepEqual(data.members.map((m) => [m.name, m.cls, m.reserve === true]), [
+      ['Người 1', 'Thiết Y', false],
+      ['Người 2', 'Tố Vấn', false],
+      ['Dự bị', 'Thiết Y', true],
+    ]);
+    const joined = await joinerList.listJoiners(warId);
+    assert.equal(joined.length, 3, 'absent stays out, reserve is in');
+    assert.equal(joined.filter((j) => j.reserve).length, 1);
+    assert.equal(joined.some((j) => j.status !== undefined), false, 'the raw status does not leak into the joiners');
   });
 });

@@ -312,7 +312,7 @@
     const meta = inSlot
       ? [el('span', { class: 'cls' }, clsName), t ? pill(t) : el('span', { class: 'pill none' }, 'Chưa giao'), skillPill]
       : [el('span', { class: 'cls' }, clsName), [m.role, m.skill ? `🎯 ${m.skill}` : '', m.note].filter(Boolean).join(' · ') || null];
-    const tips = [m.name, m.cls, m.skill ? `Tuyệt kỹ: ${m.skill}` : '', m.note, mates.length ? `🔗 Tuyến Khiên với: ${mates.map((x) => x.name).join(', ')}` : '', m.manual ? 'Thêm tay' : ''].filter(Boolean).join('\n');
+    const tips = [m.name, m.cls, m.skill ? `Tuyệt kỹ: ${m.skill}` : '', m.note, mates.length ? `🔗 Tuyến Khiên với: ${mates.map((x) => x.name).join(', ')}` : '', m.reserve ? 'Dự bị' : '', m.manual ? 'Thêm tay' : ''].filter(Boolean).join('\n');
     return el(
       'div',
       {
@@ -332,6 +332,7 @@
           'span',
           { class: 'name' },
           el('span', { class: 'nm' }, m.name),
+          m.reserve ? el('span', { class: 'pill', style: '--t:#8a6d3b', title: 'Đăng ký danh sách dự bị' }, '🪑 Dự bị') : null,
           mates.length ? el('span', { class: 'tk', 'aria-label': 'Tuyến Khiên' }, '🔗') : null,
           m.manual ? el('span', { class: 'manual' }, 'tay') : null,
           inSlot && isCaptain(m.id) ? el('span', { class: 'lead cap' }, '⭐ Đội trưởng') : null,
@@ -989,7 +990,7 @@
   // ---------- auto fill: every PT first gets one of each needed class, then the rest round robin ----------
   function autoFill() {
     const placed = placedIds();
-    const left = members().filter((m) => !placed.has(m.id));
+    const left = members().filter((m) => !placed.has(m.id) && !m.reserve);
     for (let i = left.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [left[i], left[j]] = [left[j], left[i]];
@@ -1060,7 +1061,10 @@
       if (parts.length) lines.push('', `__Nhóm ${g}__`, ...parts);
     }
     const left = members().filter((m) => !placedIds().has(m.id));
-    if (left.length) lines.push('', `Chưa xếp (${left.length}): ${left.map((m) => m.name).join(', ')}`);
+    const bench = left.filter((m) => m.reserve);
+    const open = left.filter((m) => !m.reserve);
+    if (open.length) lines.push('', `Chưa xếp (${open.length}): ${open.map((m) => m.name).join(', ')}`);
+    if (bench.length) lines.push('', `🪑 Dự bị (${bench.length}): ${bench.map((m) => m.name).join(', ')}`);
     return lines.join('\n');
   }
   async function copyText() {
@@ -1198,12 +1202,14 @@
       sx += bw + bgap;
     }
     const titleMax = right - statsW - P - 24;
+    const allMembers = members();
+    const reserveTotal = allMembers.filter((m) => m.reserve).length;
     setFont(ctx, 30, 700);
     ctx.fillStyle = INK;
     ctx.fillText(clipText(ctx, `Xếp đội · ${war.title}`, titleMax), P, y + 32);
     setFont(ctx, 15, 400);
     ctx.fillStyle = MUTED;
-    ctx.fillText(clipText(ctx, `${war.when} · ${members().length} người báo danh`, titleMax), P, y + 56);
+    ctx.fillText(clipText(ctx, `${war.when} · ${allMembers.length - reserveTotal} người báo danh${reserveTotal ? ` · ${reserveTotal} dự bị` : ''}`, titleMax), P, y + 56);
     y += Math.max(bh, 62) + 16;
     ctx.strokeStyle = LINE;
     ctx.lineWidth = 1;
@@ -1499,7 +1505,7 @@
       const tx = ix + 7 + ir * 2 + 9;
       setFont(ctx, 12, 700);
       ctx.fillStyle = INK;
-      ctx.fillText(clipText(ctx, m.name, ix + itemW - 8 - tagW - 8 - tx), tx, iy + 20);
+      ctx.fillText(clipText(ctx, m.reserve ? `🪑 ${m.name}` : m.name, ix + itemW - 8 - tagW - 8 - tx), tx, iy + 20);
       setFont(ctx, 10, 700);
       ctx.fillStyle = mixHex(cl.color, '#1f2328', 0.48);
       ctx.fillText(cl.tag, ix + itemW - 8 - tagW, iy + 20);
@@ -1591,7 +1597,9 @@
   // ---------- start ----------
   document.title = `Xếp đội · ${war.title}`;
   $('war-title').textContent = `Xếp đội · ${war.title}`;
-  $('war-when').textContent = `${war.when} · ${DATA.members.length} người báo danh`;
+  const joinTotal = DATA.members.filter((m) => !m.reserve).length;
+  const reserveTotal = DATA.members.length - joinTotal;
+  $('war-when').textContent = `${war.when} · ${joinTotal} người báo danh${reserveTotal ? ` · ${reserveTotal} dự bị` : ''}`;
   // the sticky pool sits just below the sticky top bar however tall that bar wraps
   const topEl = document.querySelector('.top');
   const syncTopHeight = () => {

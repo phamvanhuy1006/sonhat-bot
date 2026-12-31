@@ -97,6 +97,7 @@ function makeChannel(id, opts = {}, flags = {}) {
     delete: async () => {
       if (flags.failDelete) throw Object.assign(new Error('Missing Permissions'), { code: 50013 });
       ch.deleted = true;
+      ch.events.push('delete');
     },
   };
   if (flags.thread) {
@@ -1770,6 +1771,11 @@ describe('closing a ticket (ticket:close)', () => {
     ];
     const t = await openTicket({ forumPostId: 'rec-1' });
     const { i, log } = interaction(w, { id: STAFF, roles: ['r-staff'] });
+    const followUp = i.followUp;
+    i.followUp = async (o) => {
+      thread.events.push('followup');
+      return followUp(o);
+    };
     await handler.handle(i, ['ticket', 'close', t.id]);
     const closed = await tickets.get(G, t.id);
     assert.equal(closed.status, 'closed');
@@ -1788,6 +1794,7 @@ describe('closing a ticket (ticket:close)', () => {
     assert.deepEqual(opts.message.files, [{ attachment: 'https://cdn.example/x.png', name: 'x.png' }]);
     assert.equal(post.sent.length, 0, 'a short conversation fits in the starter message');
     assert.equal(thread.deleted, true, 'the thread is removed from the ticket channel');
+    assert.deepEqual(thread.events, ['member-remove', 'followup', 'delete'], 'the staff follow-up goes out before the thread is deleted');
     assert.deepEqual(thread.edits, [], 'no in-place lock / archive needed');
     assert.deepEqual(thread.memberRemoves, [CREATOR], 'the creator is still removed first');
     assert.equal(record.edited.length, 2, 'the record post is updated on close and again with the archive link');
@@ -1865,8 +1872,9 @@ describe('closing a ticket (ticket:close)', () => {
     const { channel: post } = w.forumPosts[0];
     assert.equal(thread.deleted, false);
     assert.equal(thread.archived, true, 'the thread falls back to being archived in place');
-    assert.equal(log.follows.length, 1);
-    assert.match(log.follows[0].content, /Đã lưu hội thoại vào kênh LƯU TRỮ TICKET nhưng không xoá được thread ticket/);
+    assert.equal(log.follows.length, 2, 'success was sent before the delete attempt, then the warning once the delete failed');
+    assert.match(log.follows[0].content, /Đã đóng ticket #0001 và lưu hội thoại vào kênh LƯU TRỮ TICKET/);
+    assert.match(log.follows[1].content, /Đã lưu hội thoại vào kênh LƯU TRỮ TICKET nhưng không xoá được thread ticket/);
     const recordCard = assertV2Message(record.edited.at(-1)[1]);
     assert.match(recordCard.text, new RegExp(`Hội thoại lưu trữ: <#${post.id}>`));
   });

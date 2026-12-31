@@ -338,8 +338,8 @@ async function archiveCreatorName(interaction, ticket) {
   return 'Thành viên';
 }
 
-// Copies the closed ticket's thread into one post of the staff-only LƯU TRỮ TICKET forum, then deletes the thread from
-// the ticket channel. Fails closed (returns ok:false) so the caller can archive the thread in place instead.
+// Copies the closed ticket's thread into one post of the staff-only LƯU TRỮ TICKET forum. Fails closed (returns
+// ok:false) so the caller can archive the thread in place instead. Deleting the source thread is the caller's job.
 async function archiveThreadToForum(interaction, config, closed, channel) {
   const archiveId = config.ticketArchiveForumChannelId;
   let forum = null;
@@ -401,15 +401,7 @@ async function archiveThreadToForum(interaction, config, closed, channel) {
     logEvent('ticket', 'archive_failed', { ...ixCtx(interaction), no: closed.no, channel: channel.id, forum: archiveId, err });
     return { ok: false, warning: 'Không lưu được hội thoại vào kênh LƯU TRỮ TICKET (kiểm tra quyền của bot ở kênh đó) — ticket vẫn được lưu trữ tại chỗ.' };
   }
-  try {
-    await channel.delete();
-  } catch (err) {
-    console.error('[ticket] archive delete thread:', err.message);
-    logEvent('ticket', 'archive_delete_failed', { ...ixCtx(interaction), no: closed.no, channel: channel.id, forum: archiveId, post: post.id, err });
-    return { ok: false, postId: post.id, warning: `Đã lưu hội thoại vào kênh LƯU TRỮ TICKET nhưng không xoá được thread ticket khỏi kênh đặt bảng (bot thiếu quyền Quản lý thread).` };
-  }
-  logEvent('ticket', 'archived', { ...ixCtx(interaction), no: closed.no, kind: closed.kind, channel: channel.id, forum: archiveId, post: post.id, messages: messages.length, chunks: chunks.length });
-  return { ok: true, postId: post.id, warnings };
+  return { ok: true, postId: post.id, warnings, messages: messages.length, chunks: chunks.length };
 }
 
 async function closeCore(interaction, config, found, amountVnd) {
@@ -453,14 +445,33 @@ async function closeCore(interaction, config, found, amountVnd) {
         return { warnings: ['Không khoá / lưu trữ được thread ticket (bot thiếu quyền Quản lý thread) — thread vẫn đang mở.'], moved: false };
       }
     };
-    archive = async () => {
-      if (config.ticketArchiveForumChannelId) {
-        const moved = await archiveThreadToForum(interaction, config, closed, channel);
-        if (moved.ok) return { warnings: moved.warnings, moved: true, postId: moved.postId };
+    // Response to the interaction has to go out before the source thread is deleted (a follow-up on a deleted channel
+    // fails with Unknown Channel), hence the beforeDelete hook.
+    archive = async (beforeDelete) => {
+      if (!config.ticketArchiveForumChannelId) return archiveInPlace();
+      const archiveId = config.ticketArchiveForumChannelId;
+      const moved = await archiveThreadToForum(interaction, config, closed, channel);
+      if (!moved.ok) {
         const fallback = await archiveInPlace();
-        return { warnings: [moved.warning, ...fallback.warnings], moved: false, postId: moved.postId };
+        return { warnings: [moved.warning, ...fallback.warnings], moved: false };
       }
-      return archiveInPlace();
+      const archiveWarnings = [...moved.warnings];
+      logEvent('ticket', 'archived', { ...ixCtx(interaction), no: closed.no, kind: closed.kind, channel: channel.id, forum: archiveId, post: moved.postId, messages: moved.messages, chunks: moved.chunks });
+      const recordWarn = await updateForumRecord(interaction.client, closed, { archivePostId: moved.postId });
+      if (recordWarn) archiveWarnings.push(recordWarn);
+      if (typeof beforeDelete === 'function') await beforeDelete({ warnings: archiveWarnings, moved: true });
+      try {
+        await channel.delete();
+      } catch (err) {
+        console.error('[ticket] archive delete thread:', err.message);
+        logEvent('ticket', 'archive_delete_failed', { ...ixCtx(interaction), no: closed.no, channel: channel.id, forum: archiveId, post: moved.postId, err });
+        const fallback = await archiveInPlace();
+        return {
+          warnings: [...archiveWarnings, 'Đã lưu hội thoại vào kênh LƯU TRỮ TICKET nhưng không xoá được thread ticket khỏi kênh đặt bảng (bot thiếu quyền Quản lý thread).', ...fallback.warnings],
+          moved: false,
+        };
+      }
+      return { warnings: archiveWarnings, moved: true };
     };
   } else if (channel) {
     // Legacy channel tickets created before the thread switch: old overwrite logic, still hidden + moved to the archive category.
@@ -533,19 +544,24 @@ async function closeCore(interaction, config, found, amountVnd) {
   return { closed, channel, warnings, notified, archive };
 }
 
-async function finishClose(interaction, res) {
-  const warnings = [...res.warnings];
-  let moved = false;
-  if (res.archive) {
-    const done = await res.archive();
-    warnings.push(...(done.warnings || []));
-    moved = Boolean(done.moved);
-    if (done.postId) {
-      const w = await updateForumRecord(interaction.client, res.closed, { archivePostId: done.postId });
-      if (w) warnings.push(w);
-    }
+// send(warnings, moved) delivers the staff-facing response; it runs once with the pre-delete state when the thread
+// is about to be deleted, and again only if finishing (thread delete / in-place fallback) added new warnings.
+async function finishClose(interaction, res, send) {
+  const base = [...res.warnings];
+  if (!res.archive) {
+    if (send) await send(base, false);
+    return;
   }
-  return { warnings, moved };
+  let preSent = false;
+  let preCount = 0;
+  const done = await res.archive(async (pre) => {
+    preCount = (pre.warnings || []).length;
+    if (send) preSent = Boolean(await send([...base, ...pre.warnings], Boolean(pre.moved)));
+  });
+  const doneWarnings = done.warnings || [];
+  if (!preSent || doneWarnings.length > preCount) {
+    if (send) await send([...base, ...doneWarnings], Boolean(done.moved));
+  }
 }
 
 async function onClose(interaction, id) {
@@ -566,20 +582,25 @@ async function onClose(interaction, id) {
   } catch (err) {
     console.error('[ticket] panel after close:', err.message);
   }
-  const { warnings, moved } = await finishClose(interaction, res);
-  if (warnings.length) {
-    try {
-      await interaction.followUp(eph(`⚠️ Đã đóng ticket ${formatNo(res.closed.no)} nhưng:\n- ${warnings.join('\n- ')}`, { allowedMentions: NO_MENTIONS }));
-    } catch (err) {
-      console.error('[ticket] close warning:', err.message);
+  await finishClose(interaction, res, async (warnings, moved) => {
+    if (warnings.length) {
+      try {
+        await interaction.followUp(eph(`⚠️ Đã đóng ticket ${formatNo(res.closed.no)} nhưng:\n- ${warnings.join('\n- ')}`, { allowedMentions: NO_MENTIONS }));
+      } catch (err) {
+        console.error('[ticket] close warning:', err.message);
+      }
+      return true;
     }
-  } else if (moved) {
-    try {
-      await interaction.followUp(eph(`✅ Đã đóng ticket ${formatNo(res.closed.no)} và lưu hội thoại vào kênh LƯU TRỮ TICKET.`, { allowedMentions: NO_MENTIONS }));
-    } catch (err) {
-      console.error('[ticket] close archive notice:', err.message);
+    if (moved) {
+      try {
+        await interaction.followUp(eph(`✅ Đã đóng ticket ${formatNo(res.closed.no)} và lưu hội thoại vào kênh LƯU TRỮ TICKET.`, { allowedMentions: NO_MENTIONS }));
+      } catch (err) {
+        console.error('[ticket] close archive notice:', err.message);
+      }
+      return true;
     }
-  }
+    return false;
+  });
 }
 
 async function onCloseSubmit(interaction, id) {
@@ -604,9 +625,11 @@ async function onCloseSubmit(interaction, id) {
       console.error('[ticket] panel after close:', err.message);
     }
   }
-  const { warnings: panelWarnings, moved } = await finishClose(interaction, { ...res, warnings });
-  if (panelWarnings.length) return fail(interaction, `⚠️ Đã đóng ticket ${formatNo(res.closed.no)} nhưng:\n- ${panelWarnings.join('\n- ')}`);
-  return fail(interaction, `✅ Đã đóng ticket ${formatNo(res.closed.no)}${moved ? ', lưu hội thoại vào kênh LƯU TRỮ TICKET' : ''}${res.notified === 'sent' ? ' và đã gửi thông báo' : ''}.`);
+  await finishClose(interaction, { ...res, warnings }, async (allWarnings, moved) => {
+    if (allWarnings.length) await fail(interaction, `⚠️ Đã đóng ticket ${formatNo(res.closed.no)} nhưng:\n- ${allWarnings.join('\n- ')}`);
+    else await fail(interaction, `✅ Đã đóng ticket ${formatNo(res.closed.no)}${moved ? ', lưu hội thoại vào kênh LƯU TRỮ TICKET' : ''}${res.notified === 'sent' ? ' và đã gửi thông báo' : ''}.`);
+    return true;
+  });
 }
 
 async function handle(interaction, parts) {

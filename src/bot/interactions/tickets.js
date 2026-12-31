@@ -6,9 +6,9 @@
 const { ChannelType, OverwriteType, PermissionFlagsBits, MessageFlags } = require('discord.js');
 const db = require('../../db');
 const tickets = require('../../services/ticketService');
-const { KINDS, isKind, formatNo, channelName, archiveName, staffRoleIds, staffLabelOf, formatVnd, parseVnd } = tickets;
+const { KINDS, FORUM_TAGS, isKind, formatNo, channelName, archiveName, tagOf, postName, staffRoleIds, staffLabelOf, formatVnd, parseVnd } = tickets;
 const { getConfigOrDefault } = require('../../services/guildConfigService');
-const { buildTicketChannelPanel, buildSayModal, buildCloseModal } = require('../ui/tickets');
+const { buildTicketChannelPanel, buildTicketForumRecord, buildSayModal, buildCloseModal } = require('../ui/tickets');
 const { v2Create } = require('../ui/common');
 const { isAdmin, memberRoleIds } = require('../permissions');
 const { NO_PERMISSION, eph } = require('./common');
@@ -38,6 +38,62 @@ function isTicketStaff(interaction, config) {
 
 function isThreadChannel(channel) {
   return Boolean(channel && typeof channel.isThread === 'function' && channel.isThread());
+}
+
+const normTag = (name) => String(name || '').trim().toLocaleLowerCase('vi');
+
+// The forum channel "TICKET HỖ TRỢ" has two tags (Nhận Thưởng / Tặng Quà). Finds them by name (case-insensitive) and
+// adds whichever are missing through the channel edit (needs Manage Channels for the bot).
+async function ensureForumTags(channel, names = FORUM_TAGS) {
+  const want = [...new Set((names || []).filter(Boolean))];
+  const ids = {};
+  const warnings = [];
+  if (!channel) return { ids, warnings };
+  const tagsOf = (ch) => (ch && Array.isArray(ch.availableTags) ? ch.availableTags : []);
+  const findOn = (ch, name) => tagsOf(ch).find((t) => t && normTag(t.name) === normTag(name));
+  const missing = want.filter((name) => !findOn(channel, name));
+  if (missing.length) {
+    try {
+      const keep = tagsOf(channel).map((t) => (t && t.id ? { id: t.id, name: t.name } : { name: t.name }));
+      const edited = await channel.edit({ availableTags: [...keep, ...missing.map((name) => ({ name }))] });
+      if (edited && Array.isArray(edited.availableTags) && edited.availableTags.length) {
+        for (const name of want) {
+          const found = findOn(edited, name) || findOn(channel, name);
+          if (found && found.id) ids[name] = found.id;
+        }
+        return { ids, warnings };
+      }
+    } catch (err) {
+      console.error('[ticket] forum tags:', err.message);
+      warnings.push(`Không thêm được tag ${missing.map((name) => `"${name}"`).join(', ')} vào kênh <#${channel.id}> (bot thiếu quyền Quản lý kênh). Bài post được đăng không tag.`);
+    }
+  }
+  for (const name of want) {
+    const found = findOn(channel, name);
+    if (found && found.id) ids[name] = found.id;
+  }
+  return { ids, warnings };
+}
+
+function creatorNameOf(interaction) {
+  const member = interaction.member;
+  const user = interaction.user || {};
+  const display = (member && (member.displayName || member.nickname)) || user.globalName || user.username || '';
+  return String(display || '').replace(/\s+/g, ' ').trim() || 'Thành viên';
+}
+
+// Keeps the staff-only TICKET HỖ TRỢ forum post in step with the ticket row (creator confirm, staff close).
+async function updateForumRecord(client, ticket) {
+  if (!ticket || !ticket.forumPostId) return null;
+  try {
+    const post = await client.channels.fetch(ticket.forumPostId);
+    await post.messages.edit(ticket.forumPostId, buildTicketForumRecord(ticket));
+    return null;
+  } catch (err) {
+    console.error('[ticket] forum record:', err.message);
+    logEvent('ticket', 'forum_record_failed', { no: ticket.no, kind: ticket.kind, post: ticket.forumPostId, err });
+    return 'Không cập nhật được bài post trong kênh TICKET HỖ TRỢ.';
+  }
 }
 
 // Threads inherit the host channel's role permissions: every staff role needs Manage Threads there to open the private
@@ -78,7 +134,7 @@ async function ensureStaffThreadAccess(client, guild, config, channel = null) {
   }
   if (failed.length) {
     warnings.push(
-      `Không cấp được quyền Quản lý thread trên kênh <#${host.id}> cho role ${failed.map((id) => `<@&${id}>`).join(' ')} (bot cần quyền Quản lý role và role bot cao hơn). Hãy cấp tay cho role đó ở kênh đặt bảng ticket: Xem kênh, Gửi tin nhắn trong thread, Quản lý thread.`
+      `Không cấp được quyền Quản lý thread trên kênh <#${host.id}> cho role ${failed.map((id) => `<@&${id}>`).join(' ')} (bot cần quyền Quản lý role và role bot cao hơn). Hãy cấp tay cho role đó ở kênh đó: Xem kênh, Gửi tin nhắn trong thread, Quản lý thread.`
     );
   }
   return { granted, warnings };
@@ -102,6 +158,10 @@ async function onNew(interaction, kind) {
   if (!hostId) {
     return fail(interaction, '⚠️ Ticket chưa được cấu hình: chưa chọn kênh đặt bảng ticket. Hãy báo quản lý vào /setup → 🧩 Tính năng → 🎁 Cấu hình ticket.');
   }
+  const forumId = config.ticketForumChannelId;
+  if (!forumId) {
+    return fail(interaction, '⚠️ Ticket chưa được cấu hình: chưa có kênh forum TICKET HỖ TRỢ. Hãy báo quản lý vào /setup → 🧩 Tính năng → 🎁 Cấu hình ticket → 📰 Kênh TICKET HỖ TRỢ.');
+  }
   let ticket;
   try {
     ticket = await tickets.createTicket({ guildId, kind, creatorId });
@@ -113,7 +173,10 @@ async function onNew(interaction, kind) {
     throw err;
   }
   let host = null;
+  let forum = null;
   let thread = null;
+  let forumPost = null;
+  let forumTags = { ids: {}, warnings: [] };
   try {
     host = await interaction.client.channels.fetch(hostId);
     if (!host || !host.threads || typeof host.threads.create !== 'function') throw new Error('kênh đặt bảng ticket không hỗ trợ thread');
@@ -126,7 +189,30 @@ async function onNew(interaction, kind) {
     await thread.members.add(creatorId);
     const panel = await thread.send(v2Create(buildTicketChannelPanel(ticket)));
     ticket = await tickets.setChannel(guildId, ticket.id, thread.id, panel && panel.id);
+
+    forum = await interaction.client.channels.fetch(forumId);
+    if (!forum || forum.type !== ChannelType.GuildForum || !forum.threads || typeof forum.threads.create !== 'function') {
+      throw new Error('kênh TICKET HỖ TRỢ không phải kênh forum');
+    }
+    forumTags = await ensureForumTags(forum, FORUM_TAGS);
+    const tagName = tagOf(kind);
+    const tagId = tagName ? forumTags.ids[tagName] : null;
+    const postOpts = {
+      name: postName(ticket.no, creatorNameOf(interaction)),
+      autoArchiveDuration: THREAD_WEEK,
+      message: v2Create(buildTicketForumRecord(ticket)),
+    };
+    if (tagId) postOpts.appliedTags = [tagId];
+    forumPost = await forum.threads.create(postOpts);
+    ticket = await tickets.setForumPost(guildId, ticket.id, forumPost.id);
   } catch (err) {
+    if (forumPost && typeof forumPost.delete === 'function') {
+      try {
+        await forumPost.delete();
+      } catch (delErr) {
+        console.error('[ticket] cleanup forum post:', delErr.message);
+      }
+    }
     if (thread && typeof thread.delete === 'function') {
       try {
         await thread.delete();
@@ -135,12 +221,14 @@ async function onNew(interaction, kind) {
       }
     }
     await tickets.deleteTicket(guildId, ticket.id).catch((delErr) => console.error('[ticket] cleanup row:', delErr.message));
-    logEvent('ticket', 'create_failed', { ...ixCtx(interaction), kind, host: hostId, channel: thread && thread.id, err });
-    return fail(interaction, '❌ Không tạo được thread ticket trong kênh đặt bảng. Hãy báo quản lý kiểm tra quyền của bot ở kênh đó (Tạo thread riêng tư, Gửi tin nhắn trong thread, Quản lý thread).');
+    logEvent('ticket', 'create_failed', { ...ixCtx(interaction), kind, host: hostId, forum: forumId, channel: thread && thread.id, post: forumPost && forumPost.id, err });
+    return fail(interaction, '❌ Không tạo được thread ticket trong kênh đặt bảng hoặc bài post trong kênh TICKET HỖ TRỢ. Hãy báo quản lý kiểm tra quyền của bot ở hai kênh đó (Tạo thread riêng tư, Tạo bài post, Gửi tin nhắn trong thread, Quản lý kênh).');
   }
   const access = await ensureStaffThreadAccess(interaction.client, interaction.guild, config, host);
-  logEvent('ticket', 'created', { ...ixCtx(interaction), kind, no: ticket.no, channel: thread.id, granted: access.granted.length || undefined });
-  const warn = access.warnings.length ? `\n⚠️ ${access.warnings.join('\n⚠️ ')}` : '';
+  const forumAccess = await ensureStaffThreadAccess(interaction.client, interaction.guild, config, forum);
+  const warnings = [...access.warnings, ...forumAccess.warnings, ...forumTags.warnings];
+  logEvent('ticket', 'created', { ...ixCtx(interaction), kind, no: ticket.no, channel: thread.id, forumPost: forumPost.id, granted: access.granted.length || undefined, forumGranted: forumAccess.granted.length || undefined });
+  const warn = warnings.length ? `\n⚠️ ${warnings.join('\n⚠️ ')}` : '';
   return fail(interaction, `✅ Đã tạo ticket ${formatNo(ticket.no)} (${KINDS[kind].label}) tại <#${thread.id}>.\nHãy gửi **ID game + tên nhân vật (ING) + ${KINDS[kind].request}** trong thread đó.${warn}`);
 }
 
@@ -157,6 +245,7 @@ async function onConfirm(interaction, id) {
     return interaction.followUp(eph('❌ Ticket không còn tồn tại.'));
   }
   if (!ticket.confirmedAt) logEvent('ticket', 'confirmed', { ...ixCtx(interaction), no: updated.no, kind: updated.kind });
+  await updateForumRecord(interaction.client, updated);
   return interaction.editReply(buildTicketChannelPanel(updated));
 }
 
@@ -296,7 +385,9 @@ async function closeCore(interaction, config, found, amountVnd) {
       logEvent('ticket', 'notice_failed', { ...ixCtx(interaction), no: closed.no, channel: noticeChannelId, err });
     }
   }
-  logEvent('ticket', 'closed', { ...ixCtx(interaction), no: closed.no, kind: closed.kind, channel: closed.channelId, notified, noticeChannel: noticeChannelId || undefined, amountVnd: closed.amountVnd || undefined });
+  const forumWarn = await updateForumRecord(interaction.client, closed);
+  if (forumWarn) warnings.push(forumWarn);
+  logEvent('ticket', 'closed', { ...ixCtx(interaction), no: closed.no, kind: closed.kind, channel: closed.channelId, forumPost: closed.forumPostId || undefined, notified, noticeChannel: noticeChannelId || undefined, amountVnd: closed.amountVnd || undefined });
   return { closed, channel, warnings, notified, archive };
 }
 
@@ -376,4 +467,4 @@ async function handle(interaction, parts) {
   }
 }
 
-module.exports = { handle, isTicketStaff, ensureStaffThreadAccess, isThreadChannel };
+module.exports = { handle, isTicketStaff, ensureStaffThreadAccess, ensureForumTags, isThreadChannel, THREAD_STAFF_ACCESS };

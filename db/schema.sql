@@ -255,6 +255,7 @@ create table tickets (
   status            text not null default 'open' check (status in ('open', 'closed')),
   channel_id        text,                       -- survives closing: the archived channel stays for managers
   message_id        text,
+  forum_post_id     text,                       -- record post in the staff-only TICKET HỖ TRỢ forum (id = its starter message id)
   creator_id        text not null,              -- the member who opened the ticket
   created_at        timestamptz not null default now(),
   confirmed_at      timestamptz,                -- the creator pressed their confirm button

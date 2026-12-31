@@ -285,7 +285,8 @@ function defaultConfig(guildId) {
     gateGuildName: null,
     gateWelcomeMember: null,
     gateWelcomeGuest: null,
-    ticketChannelId: null, // host channel of the public ticket panel and every ticket thread (falls back to announceChannelId)
+    ticketChannelId: null, // channel of the public ticket panel and every private conversation thread (falls back to announceChannelId)
+    ticketForumChannelId: null, // forum channel "TICKET HỖ TRỢ": staff-only record post per ticket (title "0008 - <creator>", tags Nhận Thưởng / Tặng Quà)
     ticketNoticeChannelId: null, // where ticket close notices go (falls back to announceChannelId)
     ticketPanelChannelId: null,
     ticketPanelMessageId: null,

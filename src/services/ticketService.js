@@ -2,20 +2,22 @@
 const db = require('../db');
 
 const DEFAULT_STAFF_NAME = 'Nhân viên ẩn danh';
+const FORUM_NAME = 'TICKET HỖ TRỢ';
+const FORUM_TAGS = ['Nhận Thưởng', 'Tặng Quà'];
 
 const KINDS = {
   reward: {
-    key: 'reward', label: 'Nhận thưởng', emoji: '🎁', slug: 'nhan-thuong', request: 'phần thưởng cần nhận', doneNotice: 'đã nhận xong thưởng', staffLabel: DEFAULT_STAFF_NAME,
+    key: 'reward', label: 'Nhận thưởng', emoji: '🎁', slug: 'nhan-thuong', request: 'phần thưởng cần nhận', doneNotice: 'đã nhận xong thưởng', staffLabel: DEFAULT_STAFF_NAME, tag: 'Nhận Thưởng',
     confirmLabel: '✅ Đã nhận được', confirmedStatus: '🟢 Người tạo đã xác nhận nhận được', confirmedAtLabel: '✅ Xác nhận nhận được lúc',
     confirmedHint: '✅ Người tạo đã xác nhận nhận được — nhân viên có thể đóng ticket.', pendingHint: '-# Sau khi nhận xong, người tạo bấm **Đã nhận được** để nhân viên biết và đóng ticket.',
   },
   sponsor: {
-    key: 'sponsor', label: 'Tài trợ', emoji: '🤝', slug: 'tai-tro', request: 'số tiền muốn tài trợ', doneNotice: 'đã hỗ trợ', staffLabel: 'Nhân viên tiếp nhận tài trợ',
+    key: 'sponsor', label: 'Tài trợ', emoji: '🤝', slug: 'tai-tro', request: 'số tiền muốn tài trợ', doneNotice: 'đã hỗ trợ', staffLabel: 'Nhân viên tiếp nhận tài trợ', tag: 'Tặng Quà',
     confirmLabel: '✅ Đã tài trợ xong', confirmedStatus: '🟢 Người tạo đã xác nhận đã tài trợ', confirmedAtLabel: '✅ Xác nhận đã tài trợ lúc',
     confirmedHint: '✅ Người tạo đã xác nhận đã tài trợ — nhân viên có thể đóng ticket.', pendingHint: '-# Sau khi tài trợ xong, người tạo bấm **Đã tài trợ xong** để nhân viên biết và đóng ticket.',
   },
   support: {
-    key: 'support', label: 'Hỗ trợ', emoji: '💬', slug: 'ho-tro', request: 'yêu cầu hỗ trợ', doneNotice: 'đã được hỗ trợ xong', staffLabel: 'Nhân viên hỗ trợ',
+    key: 'support', label: 'Hỗ trợ', emoji: '💬', slug: 'ho-tro', request: 'yêu cầu hỗ trợ', doneNotice: 'đã được hỗ trợ xong', staffLabel: 'Nhân viên hỗ trợ', tag: null,
     confirmLabel: '✅ Đã được hỗ trợ xong', confirmedStatus: '🟢 Người tạo đã xác nhận đã được hỗ trợ', confirmedAtLabel: '✅ Xác nhận đã được hỗ trợ lúc',
     confirmedHint: '✅ Người tạo đã xác nhận đã được hỗ trợ — nhân viên có thể đóng ticket.', pendingHint: '-# Sau khi được hỗ trợ xong, người tạo bấm **Đã được hỗ trợ xong** để nhân viên biết và đóng ticket.',
   },
@@ -31,6 +33,15 @@ const isKind = (kind) => typeof kind === 'string' && Object.prototype.hasOwnProp
 const formatNo = (no) => `#${String(no).padStart(4, '0')}`;
 const channelName = (kind, no) => `${KINDS[kind].slug}-${String(no).padStart(4, '0')}`;
 const archiveName = (kind, no) => `archive-${KINDS[kind].slug}-${String(no).padStart(4, '0')}`;
+const tagOf = (kind) => (KINDS[kind] || KINDS.support).tag || null;
+const forumTagName = (kind) => tagOf(kind);
+
+// Forum post title: the ticket number (4 digits) + the creator's display name, e.g. "0008 - Huy Pham" (Discord caps titles at 100).
+function postName(no, creatorName) {
+  const name = String(creatorName || '').replace(/\s+/g, ' ').trim() || 'Thành viên';
+  const head = `${String(no).padStart(4, '0')} - `;
+  return `${head}${name}`.slice(0, 100).trim();
+}
 const formatVnd = (vnd) => `${String(Math.trunc(Number(vnd) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, '.')} VND`;
 
 // Accepts "100000", "100.000", "100,000 VND", "100000đ". Returns a positive whole number of VND or null.
@@ -59,6 +70,7 @@ function rowToTicket(row) {
     status: row.status,
     channelId: row.channel_id,
     messageId: row.message_id,
+    forumPostId: row.forum_post_id,
     creatorId: row.creator_id,
     createdAt: row.created_at,
     confirmedAt: row.confirmed_at,
@@ -68,7 +80,7 @@ function rowToTicket(row) {
   };
 }
 
-const SELECT = 'select id, guild_id, no, kind, status, channel_id, message_id, creator_id, created_at, confirmed_at, amount_vnd, closed_at, closed_by from tickets';
+const SELECT = 'select id, guild_id, no, kind, status, channel_id, message_id, forum_post_id, creator_id, created_at, confirmed_at, amount_vnd, closed_at, closed_by from tickets';
 
 async function get(guildId, id) {
   return rowToTicket(await db.one(`${SELECT} where guild_id = $1 and id = $2`, [guildId, id]));
@@ -91,6 +103,11 @@ async function createTicket({ guildId, kind, creatorId }) {
 
 async function setChannel(guildId, id, channelId, messageId = null) {
   await db.q('update tickets set channel_id = $3, message_id = $4 where guild_id = $1 and id = $2', [guildId, id, channelId, messageId]);
+  return get(guildId, id);
+}
+
+async function setForumPost(guildId, id, forumPostId) {
+  await db.q('update tickets set forum_post_id = $3 where guild_id = $1 and id = $2', [guildId, id, forumPostId]);
   return get(guildId, id);
 }
 
@@ -124,11 +141,16 @@ async function deleteTicket(guildId, id) {
 module.exports = {
   KINDS,
   DEFAULT_STAFF_NAME,
+  FORUM_NAME,
+  FORUM_TAGS,
   staffLabelOf,
   isKind,
   formatNo,
   channelName,
   archiveName,
+  tagOf,
+  forumTagName,
+  postName,
   formatVnd,
   parseVnd,
   staffRoleIds,
@@ -137,6 +159,7 @@ module.exports = {
   getOpenByCreator,
   createTicket,
   setChannel,
+  setForumPost,
   confirmTicket,
   closeTicket,
   deleteTicket,

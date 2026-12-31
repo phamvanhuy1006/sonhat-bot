@@ -1,6 +1,7 @@
-const { PermissionFlagsBits } = require('discord.js');
+const { PermissionFlagsBits, ChannelType, OverwriteType } = require('discord.js');
 const { getOrCreateConfig, updateConfig, isOn } = require('../../services/guildConfigService');
 const { FEATURES, FEATURE_KEYS, featuresOf } = require('../../services/features');
+const { FORUM_NAME, FORUM_TAGS, staffRoleIds } = require('../../services/ticketService');
 const warService = require('../../services/warService');
 const { isAdmin } = require('../permissions');
 const { buildSetupView } = require('../ui/panel');
@@ -17,7 +18,7 @@ const { postOrUpdateTicketPanel } = require('../ticketPanel');
 const { gateHealth, roleProblem, PROBLEM_TEXT } = require('../gateRoles');
 const { buildWelcomeModal, readWelcomeModal } = require('../ui/gateSetup');
 const { buildStaffNameModal } = require('../ui/tickets');
-const { ensureStaffThreadAccess } = require('./tickets');
+const { ensureStaffThreadAccess, ensureForumTags, THREAD_STAFF_ACCESS } = require('./tickets');
 const { inboxOf } = require('./mailbox');
 const { NO_PERMISSION, eph } = require('./common');
 const { logEvent, ixCtx } = require('../../eventLog');
@@ -30,25 +31,33 @@ function mailKeyFingerprint() {
   return pem ? keyFingerprint(pem) : null;
 }
 
-// Live checks for the 🎁 ticket screen: every ticket is a private thread in the panel channel, so the bot needs the
-// thread permissions (create / post in / archive threads); Manage Roles lets it grant staff roles thread access there.
+// Live checks for the 🎁 ticket screen: every ticket is a private thread in the panel channel plus a record post in the
+// staff-only TICKET HỖ TRỢ forum, so the bot needs the thread permissions (create / post in / archive threads and create
+// forum posts), Manage Channels (create the forum + tags) and Manage Roles (grant staff roles thread access there).
+const STAFF_FORUM_ALLOW = Object.keys(THREAD_STAFF_ACCESS).map((key) => PermissionFlagsBits[key]).filter(Boolean);
+const BOT_FORUM_ALLOW = [...STAFF_FORUM_ALLOW, PermissionFlagsBits.ManageChannels];
+
 function ticketHealth(guild) {
   const me = guild && guild.members && guild.members.me;
   if (!me) return [{ ok: false, text: 'Bot chưa có trong server hoặc chưa tải được thông tin của bot.' }];
   const has = (flag) => Boolean(me.permissions && typeof me.permissions.has === 'function' && me.permissions.has(flag));
   const threadPerms = [
     [PermissionFlagsBits.CreatePrivateThreads, 'Tạo thread riêng tư'],
+    [PermissionFlagsBits.CreatePublicThreads, 'Tạo bài post (forum)'],
     [PermissionFlagsBits.SendMessagesInThreads, 'Gửi tin nhắn trong thread'],
     [PermissionFlagsBits.ManageThreads, 'Quản lý thread'],
   ];
   const missing = threadPerms.filter(([flag]) => !has(flag)).map(([, label]) => `**${label}**`);
   return [
     missing.length
-      ? { ok: false, text: `Bot thiếu quyền ${missing.join(', ')}: không tạo / đóng / lưu trữ thread ticket được.` }
-      : { ok: true, text: 'Bot có quyền Tạo thread riêng tư, Gửi tin nhắn trong thread, Quản lý thread.' },
+      ? { ok: false, text: `Bot thiếu quyền ${missing.join(', ')}: không tạo / đóng / lưu trữ thread ticket hoặc đăng bài post TICKET HỖ TRỢ được.` }
+      : { ok: true, text: 'Bot có quyền Tạo thread riêng tư, Tạo bài post (forum), Gửi tin nhắn trong thread, Quản lý thread.' },
+    has(PermissionFlagsBits.ManageChannels)
+      ? { ok: true, text: 'Bot có quyền Quản lý kênh: tự tạo kênh forum TICKET HỖ TRỢ + 2 tag Nhận Thưởng, Tặng Quà được.' }
+      : { ok: false, text: 'Bot thiếu quyền **Quản lý kênh**: không tự tạo kênh forum TICKET HỖ TRỢ được — tạo tay kênh forum tên TICKET HỖ TRỢ (2 tag Nhận Thưởng, Tặng Quà) rồi bấm 📰 Kênh TICKET HỖ TRỢ.' },
     has(PermissionFlagsBits.ManageRoles)
-      ? { ok: true, text: 'Bot có quyền Quản lý role: tự cấp quyền Quản lý thread cho role nhân viên ở kênh đặt bảng ticket được.' }
-      : { ok: false, text: 'Bot thiếu quyền **Quản lý role** (Manage Roles): không tự cấp quyền Quản lý thread cho role nhân viên / role quản lý được — hãy cấp tay Xem kênh, Gửi tin nhắn trong thread, Quản lý thread cho các role đó ở kênh đặt bảng ticket.' },
+      ? { ok: true, text: 'Bot có quyền Quản lý role: tự cấp quyền Quản lý thread cho role nhân viên ở kênh đặt bảng ticket và kênh TICKET HỖ TRỢ được.' }
+      : { ok: false, text: 'Bot thiếu quyền **Quản lý role** (Manage Roles): cấp tay Xem kênh, Gửi tin nhắn trong thread, Quản lý thread cho role nhân viên / quản lý ở kênh đặt bảng ticket và kênh TICKET HỖ TRỢ.' },
   ];
 }
 
@@ -200,6 +209,11 @@ async function handle(interaction, parts) {
       view = 'ticket';
       note = await postTicketPanel(interaction, config);
       config = await getOrCreateConfig(interaction.guildId); // the stored panel ids may have changed
+      break;
+    case 'tkforum':
+      view = 'ticket';
+      note = await ensureTicketForum(interaction, config);
+      config = await getOrCreateConfig(interaction.guildId);
       break;
     case 'tknameModal': {
       view = 'ticket';
@@ -465,23 +479,124 @@ async function postEventPanel(interaction, config) {
 }
 
 // Posts / refreshes the public ticket panel in ticketChannelId (or the announce channel) and makes sure the staff roles
-// can see / close the private threads created there.
+// can see / close the private threads created there and read the posts in the TICKET HỖ TRỢ forum.
 async function postTicketPanel(interaction, config) {
   const channelId = config.ticketChannelId || config.announceChannelId;
   if (!channelId) return '⚠️ Hãy chọn kênh đặt bảng ticket (hoặc kênh thông báo) trước.';
   try {
     const res = await postOrUpdateTicketPanel(interaction.client, config);
     logEvent('setup', 'ticket_panel_posted', { ...ixCtx(interaction), result: res.action, channel: res.channelId });
-    const note = res.action === 'edited' ? `✅ Đã làm mới bảng ticket ở <#${res.channelId}>.` : `✅ Đã đăng bảng ticket ở <#${res.channelId}>.`;
+    const lines = [res.action === 'edited' ? `✅ Đã làm mới bảng ticket ở <#${res.channelId}>.` : `✅ Đã đăng bảng ticket ở <#${res.channelId}>.`];
     const access = await ensureStaffThreadAccess(interaction.client, interaction.guild, config);
-    if (access.granted.length) return `${note}\n✅ Đã cấp quyền Quản lý thread ở kênh đó cho role nhân viên / role quản lý để xem và đóng ticket.`;
-    if (access.warnings.length) return `${note}\n⚠️ ${access.warnings.join('\n⚠️ ')}`;
-    return note;
+    if (access.granted.length) lines.push('✅ Đã cấp quyền Quản lý thread ở kênh đó cho role nhân viên / role quản lý để xem và đóng ticket.');
+    for (const w of access.warnings) lines.push(`⚠️ ${w}`);
+    if (config.ticketForumChannelId) {
+      try {
+        const forum = await interaction.client.channels.fetch(config.ticketForumChannelId);
+        if (forum) {
+          const forumAccess = await ensureStaffThreadAccess(interaction.client, interaction.guild, config, forum);
+          if (forumAccess.granted.length) lines.push('✅ Đã cấp quyền xem kênh TICKET HỖ TRỢ cho role nhân viên / role quản lý.');
+          for (const w of forumAccess.warnings) lines.push(`⚠️ ${w}`);
+        } else {
+          lines.push('⚠️ Không tìm thấy kênh forum TICKET HỖ TRỢ đã lưu — bấm 📰 Kênh TICKET HỖ TRỢ để tạo / chọn lại.');
+        }
+      } catch (err) {
+        lines.push('⚠️ Không tìm thấy kênh forum TICKET HỖ TRỢ đã lưu — bấm 📰 Kênh TICKET HỖ TRỢ để tạo / chọn lại.');
+      }
+    } else {
+      lines.push('⚠️ Chưa có kênh forum TICKET HỖ TRỢ — bấm 📰 Kênh TICKET HỖ TRỢ để bot tạo kênh, nếu chưa có thì ticket mới không mở được.');
+    }
+    return lines.join('\n');
   } catch (err) {
     console.error('[setup] post ticket panel:', err.message);
     logEvent('setup', 'ticket_panel_posted', { ...ixCtx(interaction), result: 'error', channel: channelId, err });
     return `❌ Không gửi được vào <#${channelId}>. Kiểm tra quyền của bot (Xem kênh, Gửi tin nhắn).`;
   }
+}
+
+const normForumName = (name) => String(name || '').trim().toLocaleLowerCase('vi').replace(/[\s\-_]+/g, ' ');
+
+// Creates (or adopts) the staff-only forum channel "TICKET HỖ TRỢ" with the Nhận Thưởng / Tặng Quà tags and saves its
+// id: every ticket posts its record there (title "0008 - <creator>"). @everyone is denied View, so creators never see it.
+async function ensureTicketForum(interaction, config) {
+  const guild = interaction.guild;
+  if (!guild || !guild.channels) return '❌ Không tìm thấy server để tạo kênh TICKET HỖ TRỢ.';
+  const listChannels = async () => {
+    if (typeof guild.channels.fetch === 'function') {
+      try {
+        return await guild.channels.fetch();
+      } catch (err) {
+        console.error('[setup] fetch channels:', err.message);
+      }
+    }
+    return guild.channels.cache;
+  };
+  const byName = async () => {
+    const all = await listChannels();
+    if (!all || typeof all.values !== 'function') return null;
+    for (const ch of all.values()) {
+      if (ch && ch.type === ChannelType.GuildForum && normForumName(ch.name) === normForumName(FORUM_NAME)) return ch;
+    }
+    return null;
+  };
+  let forum = null;
+  let created = false;
+  if (config.ticketForumChannelId) {
+    try {
+      const found = await interaction.client.channels.fetch(config.ticketForumChannelId);
+      if (found && found.type === ChannelType.GuildForum) forum = found;
+    } catch (err) {
+      console.error('[setup] stored ticket forum:', err.message);
+    }
+  }
+  if (!forum) forum = await byName();
+  if (!forum) {
+    try {
+      const panelId = config.ticketChannelId || config.announceChannelId;
+      let parent = null;
+      if (panelId) {
+        try {
+          const panel = await interaction.client.channels.fetch(panelId);
+          parent = (panel && panel.parentId) || null;
+        } catch (err) {
+          parent = null;
+        }
+      }
+      const everyoneId = (guild.roles && guild.roles.everyone && guild.roles.everyone.id) || guild.id;
+      const overwrites = [{ id: everyoneId, deny: [PermissionFlagsBits.ViewChannel], type: OverwriteType.Role }];
+      for (const roleId of staffRoleIds(config)) {
+        if (roleId === everyoneId) continue;
+        overwrites.push({ id: roleId, allow: STAFF_FORUM_ALLOW, type: OverwriteType.Role });
+      }
+      const botId = interaction.client.user && interaction.client.user.id;
+      if (botId) overwrites.push({ id: botId, allow: BOT_FORUM_ALLOW, type: OverwriteType.Member });
+      const opts = {
+        name: FORUM_NAME,
+        type: ChannelType.GuildForum,
+        availableTags: FORUM_TAGS.map((name) => ({ name })),
+        permissionOverwrites: overwrites,
+      };
+      if (parent) opts.parent = parent;
+      forum = await guild.channels.create(opts);
+      created = true;
+    } catch (err) {
+      console.error('[setup] create ticket forum:', err.message);
+      logEvent('setup', 'ticket_forum', { ...ixCtx(interaction), action: 'error', err });
+      return '❌ Không tạo được kênh forum TICKET HỖ TRỢ. Hãy kiểm tra quyền **Quản lý kênh** của bot, hoặc tạo tay kênh forum tên **TICKET HỖ TRỢ** (2 tag Nhận Thưởng, Tặng Quà) rồi bấm lại nút 📰 Kênh TICKET HỖ TRỢ.';
+    }
+  }
+  config = await updateConfig(interaction.guildId, { ticketForumChannelId: forum.id });
+  const tags = await ensureForumTags(forum, FORUM_TAGS);
+  const access = await ensureStaffThreadAccess(interaction.client, guild, config, forum);
+  logEvent('setup', 'ticket_forum', { ...ixCtx(interaction), action: created ? 'created' : 'adopted', channel: forum.id, granted: access.granted.length || undefined });
+  const lines = [
+    created
+      ? `✅ Đã tạo kênh forum **${FORUM_NAME}** (<#${forum.id}>) với 2 tag Nhận Thưởng, Tặng Quà — chỉ role nhân viên / role quản lý + bot xem được (người tạo ticket không thấy).`
+      : `✅ Dùng kênh forum **${FORUM_NAME}** (<#${forum.id}>) — đã kiểm tra 2 tag Nhận Thưởng, Tặng Quà.`,
+  ];
+  if (access.granted.length) lines.push('✅ Đã cấp quyền xem kênh TICKET HỖ TRỢ cho role nhân viên / role quản lý.');
+  for (const w of [...tags.warnings, ...access.warnings]) lines.push(`⚠️ ${w}`);
+  return lines.join('\n');
 }
 
 // Edits the stored dashboard when it still exists, else posts a new one (and stores its ids).

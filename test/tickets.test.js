@@ -9,7 +9,7 @@ const guildConfigService = require('../src/services/guildConfigService');
 const { clearConfigCache, defaultConfig, updateConfig } = guildConfigService;
 const { NEW_GUILD_DEFAULTS } = require('../src/services/features');
 const tickets = require('../src/services/ticketService');
-const { buildTicketBoard, buildTicketChannelPanel, buildSayModal, buildCloseModal, buildStaffNameModal } = require('../src/bot/ui/tickets');
+const { buildTicketBoard, buildTicketChannelPanel, buildTicketForumRecord, buildSayModal, buildCloseModal, buildStaffNameModal } = require('../src/bot/ui/tickets');
 const { buildSetupView } = require('../src/bot/ui/panel');
 const handler = require('../src/bot/interactions/tickets');
 const { isTicketStaff } = handler;
@@ -41,12 +41,14 @@ function makeChannel(id, opts = {}, flags = {}) {
     topic: opts.topic || null,
     parentId: opts.parent || null,
     overwrites: opts.permissionOverwrites || [],
+    availableTags: Array.isArray(opts.availableTags) ? opts.availableTags.map((t) => ({ ...t })) : [],
     sent: [],
     edited: [],
     deleted: false,
     renamed: [],
     parents: [],
     permEdits: [],
+    edits: [],
     events: [],
     isThread: () => false,
     send: async (payload) => {
@@ -87,7 +89,6 @@ function makeChannel(id, opts = {}, flags = {}) {
     ch.locked = false;
     ch.memberAdds = [];
     ch.memberRemoves = [];
-    ch.edits = [];
     ch.members = {
       add: async (uid) => {
         if (ch.archived) throw new Error('thread archived');
@@ -102,25 +103,42 @@ function makeChannel(id, opts = {}, flags = {}) {
         ch.memberRemoves.push(uid);
       },
     };
-    ch.edit = async (o) => {
-      if (o.archived && flags.failArchive) throw Object.assign(new Error('Missing Permissions'), { code: 50013 });
+  }
+  ch.edit = async (o) => {
+    if (o.archived && flags.failArchive) throw Object.assign(new Error('Missing Permissions'), { code: 50013 });
+    if (o.availableTags && flags.failTagEdit) throw Object.assign(new Error('Missing Permissions'), { code: 50013 });
+    ch.edits.push(o);
+    if (flags.thread) {
       ch.events.push('thread-edit');
-      ch.edits.push(o);
       if (o.locked) ch.locked = true;
       if (o.archived) ch.archived = true;
-    };
-  }
+    }
+    if (Array.isArray(o.availableTags)) {
+      ch.availableTags = o.availableTags.map((t, i) => ({ id: t.id || `tag-${id}-${i + 1}`, name: t.name }));
+    }
+  };
   return ch;
 }
 
-function world({ failCreate = false, failSend = false, failHideFor = null, failAddMember = null, failRemoveMember = null, failArchive = false } = {}) {
-  const state = { failCreate, failSend };
+function world({ failCreate = false, failSend = false, failHideFor = null, failAddMember = null, failRemoveMember = null, failArchive = false, failForumCreate = false, failTagEdit = false } = {}) {
+  const state = { failCreate, failSend, failForumCreate };
   const channels = new Map();
   const created = [];
+  const forumPosts = [];
   let channelNo = 0;
-  const threadsOn = () => ({
+  let postNo = 0;
+  const threadsOn = (parent) => ({
     create: async (opts) => {
-      if (state.failCreate) throw Object.assign(new Error('Missing Permissions'), { code: 50013 });
+      const isForum = parent && parent.type === ChannelType.GuildForum;
+      if (state.failCreate || (isForum && state.failForumCreate)) throw Object.assign(new Error('Missing Permissions'), { code: 50013 });
+      if (isForum) {
+        const th = makeChannel(`post-${++postNo}`, { ...opts, type: ChannelType.PublicThread }, { thread: true, failSend: () => state.failSend, failAddMember, failRemoveMember, failArchive });
+        th.appliedTags = opts.appliedTags || [];
+        th.starterMessage = opts.message;
+        channels.set(th.id, th);
+        forumPosts.push({ channel: th, opts, parent });
+        return th;
+      }
       const th = makeChannel(`thread-${++channelNo}`, opts, { thread: true, failSend: () => state.failSend, failAddMember, failRemoveMember, failArchive });
       channels.set(th.id, th);
       created.push({ channel: th, opts });
@@ -133,8 +151,8 @@ function world({ failCreate = false, failSend = false, failHideFor = null, failA
     channels: { cache: new Map() },
   };
   const addChannel = (id, opts = {}, flags = {}) => {
-    const ch = makeChannel(id, opts, { failHideFor, failAddMember, failRemoveMember, failArchive, ...flags });
-    if (!flags.thread) ch.threads = threadsOn();
+    const ch = makeChannel(id, opts, { failHideFor, failAddMember, failRemoveMember, failArchive, failTagEdit, ...flags });
+    if (!flags.thread) ch.threads = threadsOn(ch);
     channels.set(id, ch);
     guild.channels.cache.set(id, ch);
     return ch;
@@ -148,7 +166,7 @@ function world({ failCreate = false, failSend = false, failHideFor = null, failA
       },
     },
   };
-  return { guild, client, channels, created, addChannel, state };
+  return { guild, client, channels, created, forumPosts, addChannel, state };
 }
 
 function interaction(w, { id = CREATOR, roles = [], perms = NO, customId = '', values = [], fields = undefined } = {}) {
@@ -205,9 +223,14 @@ async function seed(patch = {}) {
   return updateConfig(G, { ...base, ...patch });
 }
 
-async function openTicket({ kind = 'reward', creator = CREATOR, channelId = 'chan-ticket', messageId = 'msg-panel' } = {}) {
+async function openTicket({ kind = 'reward', creator = CREATOR, channelId = 'chan-ticket', messageId = 'msg-panel', forumPostId = null } = {}) {
   const t = await tickets.createTicket({ guildId: G, kind, creatorId: creator });
-  return tickets.setChannel(G, t.id, channelId, messageId);
+  const linked = await tickets.setChannel(G, t.id, channelId, messageId);
+  return forumPostId ? tickets.setForumPost(G, t.id, forumPostId) : linked;
+}
+
+function addForum(w, id = 'c-forum', tags = [{ id: 'tag-reward', name: 'Nhận Thưởng' }, { id: 'tag-gift', name: 'Tặng Quà' }]) {
+  return w.addChannel(id, { type: ChannelType.GuildForum, availableTags: tags });
 }
 
 beforeEach(async () => {
@@ -240,6 +263,18 @@ describe('ticket service', () => {
     assert.equal(tickets.KINDS.reward.staffLabel, 'Nhân viên ẩn danh');
     assert.equal(tickets.KINDS.sponsor.staffLabel, 'Nhân viên tiếp nhận tài trợ');
     assert.equal(tickets.KINDS.support.staffLabel, 'Nhân viên hỗ trợ');
+    assert.equal(tickets.FORUM_NAME, 'TICKET HỖ TRỢ');
+    assert.deepEqual(tickets.FORUM_TAGS, ['Nhận Thưởng', 'Tặng Quà']);
+    assert.equal(tickets.tagOf('reward'), 'Nhận Thưởng');
+    assert.equal(tickets.tagOf('sponsor'), 'Tặng Quà');
+    assert.equal(tickets.tagOf('support'), null);
+    assert.equal(tickets.forumTagName('sponsor'), 'Tặng Quà');
+    assert.equal(tickets.postName(8, 'Huy Pham'), '0008 - Huy Pham');
+    assert.equal(tickets.postName(1, '  Huy   Pham '), '0001 - Huy Pham');
+    assert.equal(tickets.postName(12345, 'Huy Pham'), '12345 - Huy Pham');
+    assert.equal(tickets.postName(8, ''), '0008 - Thành viên');
+    assert.equal(tickets.postName(8, null), '0008 - Thành viên');
+    assert.equal(tickets.postName(8, 'x'.repeat(200)).length, 100);
     assert.equal(tickets.staffLabelOf({}, 'reward'), 'Nhân viên ẩn danh');
     assert.equal(tickets.staffLabelOf(null, 'support'), 'Nhân viên hỗ trợ');
     assert.equal(tickets.staffLabelOf({ ticketStaffName: '  Tổng đài  ' }, 'sponsor'), 'Tổng đài');
@@ -270,7 +305,9 @@ describe('ticket service', () => {
   it('setChannel, confirm is creator-only and idempotent, close is open->closed only, delete cleans up', async () => {
     const t = await tickets.createTicket({ guildId: G, kind: 'sponsor', creatorId: CREATOR });
     const linked = await tickets.setChannel(G, t.id, 'chan-1', 'msg-1');
-    assert.deepEqual([linked.channelId, linked.messageId], ['chan-1', 'msg-1']);
+    assert.deepEqual([linked.channelId, linked.messageId, linked.forumPostId], ['chan-1', 'msg-1', null]);
+    const withPost = await tickets.setForumPost(G, t.id, 'post-1');
+    assert.equal(withPost.forumPostId, 'post-1');
     assert.equal(await tickets.confirmTicket(G, t.id, CREATOR2), null);
     assert.equal(await tickets.confirmTicket(G, t.id, RANDOM), null);
     const confirmed = await tickets.confirmTicket(G, t.id, CREATOR);
@@ -291,7 +328,7 @@ describe('ticket service', () => {
   it('schema: the tickets table, its indexes and guilds.ticket_seq exist; re-running ensureSchema is safe', async () => {
     assert.equal(await db.ensureSchema(), false);
     const cols = (await db.q("select column_name from information_schema.columns where table_name = 'tickets'")).map((r) => r.column_name);
-    for (const name of ['id', 'guild_id', 'no', 'kind', 'status', 'channel_id', 'message_id', 'creator_id', 'created_at', 'confirmed_at', 'amount_vnd', 'closed_at', 'closed_by']) assert.ok(cols.includes(name), name);
+    for (const name of ['id', 'guild_id', 'no', 'kind', 'status', 'channel_id', 'message_id', 'forum_post_id', 'creator_id', 'created_at', 'confirmed_at', 'amount_vnd', 'closed_at', 'closed_by']) assert.ok(cols.includes(name), name);
     const gcols = (await db.q("select column_name from information_schema.columns where table_name = 'guilds'")).map((r) => r.column_name);
     assert.ok(gcols.includes('ticket_seq'));
     const idx = (await db.q("select indexname from pg_indexes where tablename = 'tickets'")).map((r) => r.indexname);
@@ -347,6 +384,25 @@ describe('ticket UI', () => {
     assert.match(spClosed.text, /Đã tài trợ: 100\.000 VND/);
   });
 
+  it('the staff-only forum record post: open/confirmed/closed states, thread link, no buttons', () => {
+    const t = { id: '0123456789abcdef01234567', no: 8, kind: 'reward', status: 'open', creatorId: CREATOR, createdAt: new Date('2026-12-30T10:00:00Z'), channelId: 'thread-1' };
+    const open = assertV2Message(buildTicketForumRecord(t));
+    assert.equal(open.buttons.length, 0, 'the record post has no controls');
+    assert.match(open.text, /Ticket #0008 · Nhận thưởng/);
+    assert.ok(open.text.includes(`<@${CREATOR}>`));
+    assert.match(open.text, /Thread trao đổi: <#thread-1>/);
+    assert.match(open.text, /Chỉ nhân viên \/ quản lý xem được bài post này/);
+    const confirmed = assertV2Message(buildTicketForumRecord({ ...t, confirmedAt: new Date('2026-12-30T10:05:00Z') }));
+    assert.match(confirmed.text, /Người tạo đã xác nhận nhận được/);
+    const closed = assertV2Message(
+      buildTicketForumRecord({ ...t, status: 'closed', kind: 'sponsor', amountVnd: 100000, closedAt: new Date('2026-12-30T10:10:00Z'), closedBy: STAFF, channelId: 'thread-1' })
+    );
+    assert.match(closed.text, /Đã tài trợ: 100\.000 VND/);
+    assert.match(closed.text, /Thread trao đổi: <#thread-1>/);
+    assert.match(closed.text, /Bài post được giữ lại trong kênh TICKET HỖ TRỢ/);
+    assert.equal(closed.buttons.length, 0);
+  });
+
   it('the anonymous reply modal is valid and names no manager', () => {
     const t = { id: '0123456789abcdef01234567', no: 1, kind: 'support', status: 'open', creatorId: CREATOR, createdAt: new Date() };
     const m = assertModal(buildSayModal(t));
@@ -399,7 +455,7 @@ describe('ticket UI', () => {
 // ---------- /setup screens + handler ----------
 
 describe('ticket setup in /setup', () => {
-  it('the 🧩 feature screen offers 🎁 Cấu hình ticket only while the feature is on; the ticket screen has 3 rows (thread mode)', () => {
+  it('the 🧩 feature screen offers 🎁 Cấu hình ticket only while the feature is on; the ticket screen has 3 rows (thread + forum post)', () => {
     const off = assertMessage(buildSetupView({ ...CFG(), features: { ...NEW_GUILD_DEFAULTS, tickets: false } }, null, { view: 'feat' }));
     assert.ok(!off.customIds.has('setup:tkview'));
     const on = assertMessage(buildSetupView(CFG(), null, { view: 'feat' }));
@@ -409,6 +465,7 @@ describe('ticket setup in /setup', () => {
         ...CFG(),
         announceChannelId: 'c-ann',
         ticketChannelId: 'c-panel',
+        ticketForumChannelId: 'c-forum',
         ticketArchiveCategoryId: 'cat-arch',
         ticketStaffRoleIds: ['r-staff'],
         adminRoleIds: ['r-admin'],
@@ -420,18 +477,23 @@ describe('ticket setup in /setup', () => {
     assert.equal(rows.length, 3);
     assert.deepEqual(rows.slice(0, 2).map((r) => r.components[0].custom_id), ['setup:tkchan', 'setup:tkroles']);
     assert.equal(rows[1].components[0].max_values, 10);
-    assert.deepEqual(rows[2].components.map((c) => c.custom_id), ['setup:tkpost', 'setup:tknotice', 'setup:tkname', 'setup:tkback']);
+    assert.deepEqual(rows[2].components.map((c) => c.custom_id), ['setup:tkpost', 'setup:tkforum', 'setup:tknotice', 'setup:tkname', 'setup:tkback']);
     assert.match(v.content, /<#c-panel>/);
+    assert.match(v.content, /<#c-forum>/);
     assert.match(v.content, /<@&r-staff>/);
     assert.match(v.content, /<@&r-admin>/);
     assert.match(v.content, /ghi chú/);
     assert.match(v.content, /thread riêng tư/);
     assert.match(v.content, /khoá \+ lưu trữ/);
+    assert.match(v.content, /bài post trong kênh forum TICKET HỖ TRỢ/);
+    assert.match(v.content, /0008 - Huy Pham/);
+    assert.match(v.content, /tag Nhận Thưởng \(nhận thưởng\), Tặng Quà \(tài trợ\)/);
     assert.ok(!v.content.includes('cat-arch'), 'category selects are gone: threads are archived in place');
     assert.ok(!assertMessage(v).customIds.has('setup:tkcat') && !assertMessage(v).customIds.has('setup:tkarch'));
     const fallback = buildSetupView({ ...CFG(), announceChannelId: 'c-ann' }, null, { view: 'ticket' });
     assert.match(fallback.content, /dùng kênh thông báo/);
     assert.match(fallback.content, /dùng kênh thông báo chung/);
+    assert.match(fallback.content, /Kênh TICKET HỖ TRỢ: _chưa có_/);
     assert.ok(!fallback.content.includes('Nhóm kênh'));
 
     const notice = buildSetupView({ ...CFG(), ticketNoticeChannelId: 'c-notice' }, null, { view: 'ticketNotice' });
@@ -564,36 +626,225 @@ describe('ticket setup in /setup', () => {
     assert.match(clear.log.edits.at(-1).content, /mặc định/);
   });
 
-  it('the 🎁 screen checks the bot thread permissions and Manage Roles for granting staff thread access', async () => {
+  it('the 🎁 screen checks the bot thread/forum permissions, Manage Channels and Manage Roles for staff access', async () => {
     const { setupView } = require('../src/bot/interactions/setup');
     const view = (bits, guild = { id: G, members: { me: { permissions: { has: (flag) => bits.includes(flag) } } } }) =>
       setupView({ guild }, CFG(), null, 'ticket');
     const none = await view([]);
     assertMessage(none);
-    assert.match(none.content, /⚠️ Bot thiếu quyền \*\*Tạo thread riêng tư\*\*, \*\*Gửi tin nhắn trong thread\*\*, \*\*Quản lý thread\*\*/);
+    assert.match(none.content, /⚠️ Bot thiếu quyền \*\*Tạo thread riêng tư\*\*, \*\*Tạo bài post \(forum\)\*\*, \*\*Gửi tin nhắn trong thread\*\*, \*\*Quản lý thread\*\*/);
+    assert.match(none.content, /⚠️ Bot thiếu quyền \*\*Quản lý kênh\*\*/);
     assert.match(none.content, /⚠️ Bot thiếu quyền \*\*Quản lý role\*\*/);
     assert.match(none.content, /cấp tay Xem kênh, Gửi tin nhắn trong thread, Quản lý thread/);
-    const partial = await view([PermissionFlagsBits.CreatePrivateThreads, PermissionFlagsBits.SendMessagesInThreads, PermissionFlagsBits.ManageRoles]);
+    const partial = await view([PermissionFlagsBits.CreatePrivateThreads, PermissionFlagsBits.CreatePublicThreads, PermissionFlagsBits.SendMessagesInThreads, PermissionFlagsBits.ManageRoles]);
     assertMessage(partial);
     assert.match(partial.content, /Bot thiếu quyền \*\*Quản lý thread\*\*/);
+    assert.match(partial.content, /Bot thiếu quyền \*\*Quản lý kênh\*\*/);
     assert.match(partial.content, /✅ Bot có quyền Quản lý role/);
-    const full = await view([PermissionFlagsBits.CreatePrivateThreads, PermissionFlagsBits.SendMessagesInThreads, PermissionFlagsBits.ManageThreads, PermissionFlagsBits.ManageRoles]);
+    const full = await view([
+      PermissionFlagsBits.CreatePrivateThreads,
+      PermissionFlagsBits.CreatePublicThreads,
+      PermissionFlagsBits.SendMessagesInThreads,
+      PermissionFlagsBits.ManageThreads,
+      PermissionFlagsBits.ManageChannels,
+      PermissionFlagsBits.ManageRoles,
+    ]);
     assertMessage(full);
-    assert.match(full.content, /✅ Bot có quyền Tạo thread riêng tư, Gửi tin nhắn trong thread, Quản lý thread/);
+    assert.match(full.content, /✅ Bot có quyền Tạo thread riêng tư, Tạo bài post \(forum\), Gửi tin nhắn trong thread, Quản lý thread/);
+    assert.match(full.content, /✅ Bot có quyền Quản lý kênh/);
     assert.match(full.content, /✅ Bot có quyền Quản lý role/);
     const noBot = await view([], null);
     assertMessage(noBot);
     assert.match(noBot.content, /Bot chưa có trong server/);
+  });
+
+  it('📰 Kênh TICKET HỖ TRỢ creates the forum channel with 2 tags and staff-only overwrites, then adopts it', async () => {
+    await seed();
+    const w = world();
+    w.addChannel('c-announce');
+    const createdOpts = [];
+    const guild = {
+      id: G,
+      roles: { everyone: { id: G } },
+      channels: {
+        cache: w.guild.channels.cache,
+        create: async (opts) => {
+          createdOpts.push(opts);
+          return w.addChannel('c-new', {
+            name: opts.name,
+            type: opts.type,
+            availableTags: opts.availableTags.map((t, i) => ({ id: `new-tag-${i + 1}`, name: t.name })),
+          });
+        },
+      },
+    };
+    const carry = { view: null };
+    const i = {
+      customId: 'setup:tkforum',
+      guild,
+      guildId: G,
+      client: w.client,
+      user: { id: 'a1' },
+      member: { roles: [], permissions: MANAGE },
+      memberPermissions: MANAGE,
+      values: [],
+      deferUpdate: async () => {},
+      editReply: async (o) => {
+        carry.view = o;
+      },
+      followUp: async () => {},
+    };
+    const realSetup = require('../src/bot/interactions/setup').handle;
+    await realSetup(i, ['setup', 'tkforum']);
+    assert.equal(createdOpts.length, 1);
+    const opts = createdOpts[0];
+    assert.equal(opts.name, 'TICKET HỖ TRỢ');
+    assert.equal(opts.type, ChannelType.GuildForum);
+    assert.deepEqual(opts.availableTags, [{ name: 'Nhận Thưởng' }, { name: 'Tặng Quà' }]);
+    const everyone = opts.permissionOverwrites.find((o) => o.id === G);
+    assert.equal(everyone.type, OverwriteType.Role);
+    assert.deepEqual(everyone.deny, [PermissionFlagsBits.ViewChannel]);
+    for (const rid of ['r-staff', 'r-admin']) {
+      const o = opts.permissionOverwrites.find((x) => x.id === rid);
+      assert.equal(o.type, OverwriteType.Role);
+      assert.ok(o.allow.includes(PermissionFlagsBits.ViewChannel) && o.allow.includes(PermissionFlagsBits.ManageThreads));
+    }
+    const bot = opts.permissionOverwrites.find((o) => o.id === BOT);
+    assert.equal(bot.type, OverwriteType.Member);
+    assert.ok(bot.allow.includes(PermissionFlagsBits.ManageChannels) && bot.allow.includes(PermissionFlagsBits.ViewChannel));
+    let saved = await guildConfigService.getConfig(G, { fresh: true });
+    assert.equal(saved.ticketForumChannelId, 'c-new');
+    assert.match(carry.view.content, /Đã tạo kênh forum \*\*TICKET HỖ TRỢ\*\*/);
+    assert.match(carry.view.content, /<#c-new>/);
+    assert.match(carry.view.content, /Đã cấp quyền xem kênh TICKET HỖ TRỢ/);
+    assert.ok(assertMessage(carry.view).customIds.has('setup:tkpost'));
+
+    const forum = w.channels.get('c-new');
+    assert.deepEqual(forum.permEdits.map((e) => e.id), ['r-staff', 'r-admin']);
+    i.values = [];
+    await realSetup(i, ['setup', 'tkforum']);
+    assert.equal(createdOpts.length, 1, 'a second press adopts the saved forum instead of creating another');
+    assert.match(carry.view.content, /Dùng kênh forum \*\*TICKET HỖ TRỢ\*\*/);
+    saved = await guildConfigService.getConfig(G, { fresh: true });
+    assert.equal(saved.ticketForumChannelId, 'c-new');
+  });
+
+  it('📰 adopts an existing TICKET HỖ TRỢ forum (hyphenated name) and fills in the missing tag', async () => {
+    await seed();
+    const w = world();
+    const existing = w.addChannel('c-old', {
+      name: 'ticket-hỗ-trợ',
+      type: ChannelType.GuildForum,
+      availableTags: [{ id: 'tag-old', name: 'nhận thưởng' }],
+    });
+    const guild = {
+      id: G,
+      roles: { everyone: { id: G } },
+      channels: {
+        cache: w.guild.channels.cache,
+        create: async () => {
+          throw new Error('should not create a channel');
+        },
+      },
+    };
+    const carry = { view: null };
+    const i = {
+      customId: 'setup:tkforum',
+      guild,
+      guildId: G,
+      client: w.client,
+      user: { id: 'a1' },
+      member: { roles: [], permissions: MANAGE },
+      memberPermissions: MANAGE,
+      values: [],
+      deferUpdate: async () => {},
+      editReply: async (o) => {
+        carry.view = o;
+      },
+      followUp: async () => {},
+    };
+    await require('../src/bot/interactions/setup').handle(i, ['setup', 'tkforum']);
+    assert.equal((await guildConfigService.getConfig(G, { fresh: true })).ticketForumChannelId, 'c-old');
+    assert.equal(existing.edits.length, 1);
+    assert.deepEqual(existing.edits[0].availableTags, [{ id: 'tag-old', name: 'nhận thưởng' }, { name: 'Tặng Quà' }]);
+    assert.ok(existing.availableTags.some((t) => t.id === 'tag-old' && t.name === 'nhận thưởng'));
+    assert.match(carry.view.content, /Dùng kênh forum \*\*TICKET HỖ TRỢ\*\*/);
+  });
+
+  it('📰 explains the missing Manage Channels permission when the forum channel cannot be created', async () => {
+    await seed();
+    const w = world();
+    const guild = {
+      id: G,
+      roles: { everyone: { id: G } },
+      channels: {
+        cache: w.guild.channels.cache,
+        create: async () => {
+          throw Object.assign(new Error('Missing Permissions'), { code: 50013 });
+        },
+      },
+    };
+    const carry = { view: null };
+    const i = {
+      customId: 'setup:tkforum',
+      guild,
+      guildId: G,
+      client: w.client,
+      user: { id: 'a1' },
+      member: { roles: [], permissions: MANAGE },
+      memberPermissions: MANAGE,
+      values: [],
+      deferUpdate: async () => {},
+      editReply: async (o) => {
+        carry.view = o;
+      },
+      followUp: async () => {},
+    };
+    await require('../src/bot/interactions/setup').handle(i, ['setup', 'tkforum']);
+    assert.match(carry.view.content, /Không tạo được kênh forum TICKET HỖ TRỢ/);
+    assert.match(carry.view.content, /Quản lý kênh/);
+    assert.equal((await guildConfigService.getConfig(G, { fresh: true })).ticketForumChannelId, null);
+  });
+
+  it('📌 Đăng / làm mới bảng ticket also grants staff access to the configured TICKET HỖ TRỢ forum', async () => {
+    await seed({ ticketChannelId: 'c-panel', ticketForumChannelId: 'c-forum' });
+    const w = world();
+    const panel = w.addChannel('c-panel');
+    const forum = addForum(w);
+    const carry = { view: null };
+    const i = {
+      customId: 'setup:tkpost',
+      guild: { id: G, channels: { cache: w.guild.channels.cache } },
+      guildId: G,
+      client: w.client,
+      user: { id: 'a1' },
+      member: { roles: [], permissions: MANAGE },
+      memberPermissions: MANAGE,
+      values: [],
+      deferUpdate: async () => {},
+      editReply: async (o) => {
+        carry.view = o;
+      },
+      followUp: async () => {},
+    };
+    await require('../src/bot/interactions/setup').handle(i, ['setup', 'tkpost']);
+    assert.equal(panel.sent.length, 1);
+    assert.match(carry.view.content, /Đã cấp quyền Quản lý thread/);
+    assert.match(carry.view.content, /Đã cấp quyền xem kênh TICKET HỖ TRỢ/);
+    assert.deepEqual(forum.permEdits.map((e) => e.id), ['r-staff', 'r-admin']);
+    assert.equal(forum.permEdits[0].options.ViewChannel, true);
+    assert.equal(forum.permEdits[0].options.ManageThreads, true);
   });
 });
 
 // ---------- opening a ticket ----------
 
 describe('opening a ticket (ticket:new)', () => {
-  it('creates a private thread in the panel channel, adds the creator, stores its ids, sends the panel and answers ephemerally', async () => {
-    await seed();
+  it('creates a private thread in the panel channel plus a staff-only forum post titled "0001 - <creator>", stores ids, sends panels and answers ephemerally', async () => {
+    await seed({ ticketForumChannelId: 'c-forum' });
     const w = world();
     const host = w.addChannel('c-announce');
+    const forum = addForum(w);
     const { i, log } = interaction(w, { id: CREATOR, customId: 'ticket:new:reward' });
     await handler.handle(i, ['ticket', 'new', 'reward']);
     assert.equal(log.deferred.length, 1);
@@ -611,6 +862,7 @@ describe('opening a ticket (ticket:new)', () => {
     const t = await tickets.getOpenByCreator(G, CREATOR);
     assert.equal(t.channelId, thread.id);
     assert.equal(t.messageId, 'm-1');
+    assert.equal(t.forumPostId, 'post-1');
     assert.ok(panel.customIds.has(`ticket:confirm:${t.id}`) && panel.customIds.has(`ticket:say:${t.id}`) && panel.customIds.has(`ticket:close:${t.id}`));
     assert.deepEqual(host.permEdits.map((e) => e.id), ['r-staff', 'r-admin'], 'staff + admin roles are granted thread access on the host channel');
     for (const e of host.permEdits) {
@@ -620,36 +872,89 @@ describe('opening a ticket (ticket:new)', () => {
       assert.equal(e.options.ViewChannel, true);
       assert.equal(e.options.ReadMessageHistory, true);
     }
+    assert.equal(w.forumPosts.length, 1);
+    const { channel: post, opts: postOpts } = w.forumPosts[0];
+    assert.equal(postOpts.name, '0001 - Name 100000000000000001');
+    assert.equal(postOpts.autoArchiveDuration, 10080);
+    assert.deepEqual(postOpts.appliedTags, ['tag-reward']);
+    assert.equal(post.type, ChannelType.PublicThread);
+    const record = assertV2Message(postOpts.message, { forCreate: true });
+    assert.match(record.text, /Ticket #0001 · Nhận thưởng/);
+    assert.match(record.text, new RegExp(`Thread trao đổi: <#${thread.id}>`));
+    assert.equal(record.buttons.length, 0, 'the record post carries no controls');
+    assert.deepEqual(forum.permEdits.map((e) => e.id), ['r-staff', 'r-admin'], 'staff + admin roles can read the forum channel');
     assert.match(log.edits.at(-1).content, /Đã tạo ticket #0001 \(Nhận thưởng\) tại <#thread-1>/);
     assert.match(log.edits.at(-1).content, /trong thread đó/);
     assert.deepEqual(log.edits.at(-1).allowedMentions, { parse: [] });
   });
 
-  it('refuses a second open ticket from the same creator; another creator gets the next number', async () => {
-    await seed();
+  it('the forum post uses the Nhận Thưởng / Tặng Quà tag per kind, adds missing tags to the forum, and leaves support untagged', async () => {
+    await seed({ ticketForumChannelId: 'c-forum' });
     const w = world();
     w.addChannel('c-announce');
+    const forum = addForum(w, 'c-forum', []);
+    const sponsor = interaction(w, { id: CREATOR, customId: 'ticket:new:sponsor' });
+    await handler.handle(sponsor.i, ['ticket', 'new', 'sponsor']);
+    assert.equal(forum.edits.length, 1, 'missing tags are added through one channel edit');
+    assert.deepEqual(forum.edits[0].availableTags, [{ name: 'Nhận Thưởng' }, { name: 'Tặng Quà' }]);
+    const rewardTag = forum.availableTags.find((t) => t.name === 'Nhận Thưởng');
+    const giftTag = forum.availableTags.find((t) => t.name === 'Tặng Quà');
+    assert.ok(rewardTag && rewardTag.id && giftTag && giftTag.id);
+    assert.equal(w.forumPosts[0].opts.name, '0001 - Name 100000000000000001');
+    assert.deepEqual(w.forumPosts[0].opts.appliedTags, [giftTag.id]);
+
+    const support = interaction(w, { id: CREATOR2, customId: 'ticket:new:support' });
+    await handler.handle(support.i, ['ticket', 'new', 'support']);
+    assert.equal(forum.edits.length, 1, 'the tags already exist: no second edit');
+    assert.equal(w.forumPosts[1].opts.name, '0002 - Name 100000000000000002');
+    assert.equal(w.forumPosts[1].opts.appliedTags, undefined);
+  });
+
+  it('if adding the forum tags fails, the ticket still opens untagged and staff are warned', async () => {
+    await seed({ ticketForumChannelId: 'c-forum' });
+    const w = world({ failTagEdit: true });
+    w.addChannel('c-announce');
+    addForum(w, 'c-forum', []);
+    const { i, log } = interaction(w, { id: CREATOR, customId: 'ticket:new:reward' });
+    await handler.handle(i, ['ticket', 'new', 'reward']);
+    assert.equal(w.forumPosts.length, 1);
+    assert.equal(w.forumPosts[0].opts.appliedTags, undefined);
+    assert.match(log.edits.at(-1).content, /Không thêm được tag "Nhận Thưởng", "Tặng Quà"/);
+    assert.match(log.edits.at(-1).content, /Quản lý kênh/);
+    assert.ok(await tickets.getOpenByCreator(G, CREATOR));
+  });
+
+  it('refuses a second open ticket from the same creator; another creator gets the next number', async () => {
+    await seed({ ticketForumChannelId: 'c-forum' });
+    const w = world();
+    w.addChannel('c-announce');
+    addForum(w);
     const first = interaction(w, { id: CREATOR, customId: 'ticket:new:reward' });
     await handler.handle(first.i, ['ticket', 'new', 'reward']);
     const second = interaction(w, { id: CREATOR, customId: 'ticket:new:support' });
     await handler.handle(second.i, ['ticket', 'new', 'support']);
     assert.equal(w.created.length, 1);
+    assert.equal(w.forumPosts.length, 1);
     assert.match(second.log.edits.at(-1).content, /đang có ticket #0001 đang mở.*<#thread-1>/);
     const other = interaction(w, { id: CREATOR2, customId: 'ticket:new:support' });
     await handler.handle(other.i, ['ticket', 'new', 'support']);
     assert.equal(w.created.length, 2);
+    assert.equal(w.forumPosts.length, 2);
     assert.equal(w.created[1].opts.name, 'ho-tro-0002');
+    assert.equal(w.forumPosts[1].opts.name, '0002 - Name 100000000000000002');
     assert.deepEqual(w.created[1].channel.memberAdds, [CREATOR2]);
     assert.equal((await tickets.getOpenByCreator(G, CREATOR2)).no, 2);
   });
 
-  it('uses ticketChannelId as the host channel when set; without any host channel it asks for configuration', async () => {
-    await seed({ ticketChannelId: 'c-panel' });
+  it('uses ticketChannelId as the host channel when set; without any host channel or forum channel it asks for configuration', async () => {
+    await seed({ ticketChannelId: 'c-panel', ticketForumChannelId: 'c-forum' });
     const w = world();
     const panel = w.addChannel('c-panel');
+    const forum = addForum(w);
     const { i, log } = interaction(w, { id: CREATOR });
     await handler.handle(i, ['ticket', 'new', 'support']);
     assert.equal(panel.permEdits.length, 2);
+    assert.equal(forum.permEdits.length, 2);
     assert.equal((await tickets.getOpenByCreator(G, CREATOR)).channelId, 'thread-1');
     assert.match(log.edits.at(-1).content, /tại <#thread-1>/);
 
@@ -658,7 +963,18 @@ describe('opening a ticket (ticket:new)', () => {
     const noHost = interaction(w2, { id: CREATOR2 });
     await handler.handle(noHost.i, ['ticket', 'new', 'reward']);
     assert.equal(w2.created.length, 0);
+    assert.equal(w2.forumPosts.length, 0);
     assert.match(noHost.log.edits.at(-1).content, /chưa chọn kênh đặt bảng ticket/);
+    assert.equal(await tickets.getOpenByCreator(G, CREATOR2), null);
+
+    await seed({ ticketChannelId: 'c-panel', ticketForumChannelId: null });
+    const w3 = world();
+    w3.addChannel('c-panel');
+    const noForum = interaction(w3, { id: CREATOR2 });
+    await handler.handle(noForum.i, ['ticket', 'new', 'reward']);
+    assert.equal(w3.created.length, 0);
+    assert.equal(w3.forumPosts.length, 0);
+    assert.match(noForum.log.edits.at(-1).content, /chưa có kênh forum TICKET HỖ TRỢ/);
     assert.equal(await tickets.getOpenByCreator(G, CREATOR2), null);
   });
 
@@ -675,10 +991,11 @@ describe('opening a ticket (ticket:new)', () => {
     assert.match(noStaff.log.edits.at(-1).content, /chưa được cấu hình/);
   });
 
-  it('when thread creation, adding the creator or the first message fails, the row is removed and a created thread is deleted', async () => {
-    await seed();
+  it('when thread creation, adding the creator, the first message or the forum post fails, the row is removed and a created thread / post is deleted', async () => {
+    await seed({ ticketForumChannelId: 'c-forum' });
     const w1 = world({ failCreate: true });
     w1.addChannel('c-announce');
+    addForum(w1);
     const a = interaction(w1, { id: CREATOR });
     await handler.handle(a.i, ['ticket', 'new', 'reward']);
     assert.match(a.log.edits.at(-1).content, /Không tạo được thread ticket/);
@@ -686,15 +1003,18 @@ describe('opening a ticket (ticket:new)', () => {
 
     const w2 = world({ failSend: true });
     w2.addChannel('c-announce');
+    addForum(w2);
     const b = interaction(w2, { id: CREATOR2 });
     await handler.handle(b.i, ['ticket', 'new', 'reward']);
     assert.match(b.log.edits.at(-1).content, /Không tạo được thread ticket/);
     assert.equal(w2.created[0].channel.deleted, true);
+    assert.equal(w2.forumPosts.length, 0);
     assert.equal(await tickets.getOpenByCreator(G, CREATOR2), null);
     assert.equal((await db.q('select count(*)::int as n from tickets where guild_id = $1', [G]))[0].n, 0);
 
     const w3 = world({ failAddMember: CREATOR2 });
     w3.addChannel('c-announce');
+    addForum(w3);
     const c = interaction(w3, { id: CREATOR2 });
     await handler.handle(c.i, ['ticket', 'new', 'reward']);
     assert.match(c.log.edits.at(-1).content, /Không tạo được thread ticket/);
@@ -706,6 +1026,38 @@ describe('opening a ticket (ticket:new)', () => {
     await handler.handle(d.i, ['ticket', 'new', 'reward']);
     assert.match(d.log.edits.at(-1).content, /Không tạo được thread ticket/);
     assert.equal(await tickets.getOpenByCreator(G, CREATOR2), null);
+  });
+
+  it('rolls back the private thread and row when the forum channel is missing, not a forum, or the post cannot be posted', async () => {
+    await seed({ ticketForumChannelId: 'c-forum' });
+    const w1 = world();
+    w1.addChannel('c-announce');
+    const a = interaction(w1, { id: CREATOR });
+    await handler.handle(a.i, ['ticket', 'new', 'reward']);
+    assert.match(a.log.edits.at(-1).content, /Không tạo được thread ticket/);
+    assert.match(a.log.edits.at(-1).content, /TICKET HỖ TRỢ/);
+    assert.equal(w1.created[0].channel.deleted, true, 'the private thread is deleted when no forum post can be made');
+    assert.equal(await tickets.getOpenByCreator(G, CREATOR), null);
+
+    const w2 = world();
+    w2.addChannel('c-announce');
+    w2.addChannel('c-forum', { type: ChannelType.GuildText });
+    const b = interaction(w2, { id: CREATOR2 });
+    await handler.handle(b.i, ['ticket', 'new', 'reward']);
+    assert.match(b.log.edits.at(-1).content, /Không tạo được thread ticket/);
+    assert.equal(w2.created[0].channel.deleted, true);
+    assert.equal(w2.forumPosts.length, 0);
+    assert.equal(await tickets.getOpenByCreator(G, CREATOR2), null);
+
+    const w3 = world({ failForumCreate: true });
+    w3.addChannel('c-announce');
+    addForum(w3);
+    const c = interaction(w3, { id: CREATOR });
+    await handler.handle(c.i, ['ticket', 'new', 'reward']);
+    assert.match(c.log.edits.at(-1).content, /Không tạo được thread ticket/);
+    assert.equal(w3.created[0].channel.deleted, true);
+    assert.equal(w3.forumPosts.length, 0);
+    assert.equal(await tickets.getOpenByCreator(G, CREATOR), null);
   });
 
   it('ensureStaffThreadAccess skips roles that already have Manage Threads and warns when it cannot grant', async () => {
@@ -755,6 +1107,21 @@ describe('creator confirm (ticket:confirm)', () => {
     const updated = await tickets.get(G, t.id);
     assert.ok(updated.confirmedAt);
     assert.equal(updated.status, 'open');
+  });
+
+  it('confirming also updates the TICKET HỖ TRỢ record post', async () => {
+    await seed();
+    const w = world();
+    const t = await openTicket({ forumPostId: 'post-1' });
+    const post = w.addChannel('post-1', {}, { thread: true });
+    const { i, log } = interaction(w, { id: CREATOR });
+    await handler.handle(i, ['ticket', 'confirm', t.id]);
+    assert.equal(post.edited.length, 1);
+    assert.equal(post.edited[0][0], 'post-1');
+    const record = assertV2Message(post.edited[0][1]);
+    assert.match(record.text, /Người tạo đã xác nhận nhận được/);
+    assert.equal(record.buttons.length, 0);
+    assert.match(assertV2Message(log.edits.at(-1)).text, /Người tạo đã xác nhận nhận được/);
   });
 
   it('rejects unknown ids and closed tickets', async () => {
@@ -897,6 +1264,41 @@ describe('closing a ticket (ticket:close)', () => {
     assert.match(panel.text, /Ticket đã đóng/);
     assert.match(panel.text, /Thread được lưu trữ/);
     assert.equal(log.follows.length, 0);
+  });
+
+  it('closing also updates the TICKET HỖ TRỢ record post and keeps it in the forum (not archived)', async () => {
+    await seed();
+    const w = world();
+    const thread = w.addChannel('chan-ticket', {}, { thread: true });
+    w.addChannel('c-announce');
+    const post = w.addChannel('post-1', {}, { thread: true });
+    const t = await openTicket({ forumPostId: 'post-1' });
+    const { i, log } = interaction(w, { id: STAFF, roles: ['r-staff'] });
+    await handler.handle(i, ['ticket', 'close', t.id]);
+    assert.equal((await tickets.get(G, t.id)).status, 'closed');
+    assert.equal(thread.archived, true);
+    assert.equal(post.edited.length, 1);
+    assert.equal(post.edited[0][0], 'post-1');
+    const record = assertV2Message(post.edited[0][1]);
+    assert.match(record.text, /Ticket đã đóng/);
+    assert.match(record.text, /Thread trao đổi: <#chan-ticket>/);
+    assert.equal(record.buttons.length, 0);
+    assert.equal(post.archived, false, 'the record post stays visible in the forum for lookups');
+    assert.equal(post.locked, false);
+    assert.equal(log.follows.length, 0);
+  });
+
+  it('if the record post cannot be updated on close, the ticket still closes and staff are warned', async () => {
+    await seed();
+    const w = world();
+    w.addChannel('chan-ticket', {}, { thread: true });
+    w.addChannel('c-announce');
+    const t = await openTicket({ forumPostId: 'post-missing' });
+    const { i, log } = interaction(w, { id: STAFF, roles: ['r-staff'] });
+    await handler.handle(i, ['ticket', 'close', t.id]);
+    assert.equal((await tickets.get(G, t.id)).status, 'closed');
+    assert.equal(log.follows.length, 1);
+    assert.match(log.follows[0].content, /Không cập nhật được bài post trong kênh TICKET HỖ TRỢ/);
   });
 
   it('legacy channel tickets (opened before the thread switch) still close via overwrites and the archive category', async () => {
@@ -1080,6 +1482,24 @@ describe('closing a ticket (ticket:close)', () => {
     assert.match(submit.log.edits.at(-1).content, /Đã đóng ticket #0001 và đã gửi thông báo/);
   });
 
+  it('closing a sponsor ticket via the modal updates the record post with the amount received', async () => {
+    await seed();
+    const w = world();
+    w.addChannel('chan-ticket', {}, { thread: true });
+    w.addChannel('c-announce');
+    const post = w.addChannel('post-1', {}, { thread: true });
+    const t = await openTicket({ kind: 'sponsor', forumPostId: 'post-1' });
+    const fields = { getTextInputValue: (id) => (id === 'amount' ? '250000' : '') };
+    const submit = interaction(w, { id: STAFF, roles: ['r-staff'], fields });
+    await handler.handle(submit.i, ['ticket', 'closeModal', t.id]);
+    assert.equal((await tickets.get(G, t.id)).amountVnd, 250000);
+    assert.equal(post.edited.length, 1);
+    const record = assertV2Message(post.edited[0][1]);
+    assert.match(record.text, /Đã tài trợ: 250\.000 VND/);
+    assert.match(record.text, /Ticket đã đóng/);
+    assert.equal(record.buttons.length, 0);
+  });
+
   it('sponsor close rejects a non-staff submit and an invalid amount without closing', async () => {
     await seed();
     const w = world();
@@ -1134,9 +1554,10 @@ describe('staff check and router gate', () => {
     assert.equal(offReplies[0].flags, 64);
     assert.equal(await tickets.getOpenByCreator(G, CREATOR), null);
 
-    await seed({ features: { ...NEW_GUILD_DEFAULTS, tickets: true } });
+    await seed({ features: { ...NEW_GUILD_DEFAULTS, tickets: true }, ticketForumChannelId: 'c-forum' });
     const w = world();
     w.addChannel('c-announce');
+    addForum(w);
     const { i, log } = interaction(w, { id: CREATOR, customId: 'ticket:new:reward' });
     i.inGuild = () => true;
     i.isChatInputCommand = () => false;
@@ -1146,6 +1567,7 @@ describe('staff check and router gate', () => {
     await routeInteraction(i);
     assert.equal(w.created.length, 1);
     assert.equal(w.created[0].opts.type, ChannelType.PrivateThread);
+    assert.equal(w.forumPosts.length, 1);
     assert.match(log.edits.at(-1).content, /Đã tạo ticket #0001/);
   });
 });

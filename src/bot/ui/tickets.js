@@ -89,6 +89,37 @@ function buildTicketChannelPanel(ticket) {
   return v2Payload([container]);
 }
 
+// The staff-only record post in the TICKET HỖ TRỢ forum: same facts as the thread panel, no buttons, a link back to
+// the private conversation thread. Kept up to date when the creator confirms and when staff close the ticket.
+function buildTicketForumRecord(ticket) {
+  const k = KINDS[ticket.kind] || KINDS.support;
+  const closed = ticket.status === 'closed';
+  const confirmed = Boolean(ticket.confirmedAt);
+  const status = closed ? '🔒 Đã đóng' : confirmed ? k.confirmedStatus : '🟡 Đang mở';
+  const lines = [
+    `### ${k.emoji} Ticket ${formatNo(ticket.no)} · ${k.label}`,
+    `👤 Chủ ticket: <@${ticket.creatorId}>`,
+    `🕒 Mở lúc: ${ts(ticket.createdAt)}`,
+    `📌 Trạng thái: ${status}`,
+  ];
+  if (confirmed) lines.push(`${k.confirmedAtLabel}: ${ts(ticket.confirmedAt)}`);
+  if (closed && ticket.amountVnd) lines.push(`💰 Đã tài trợ: ${formatVnd(ticket.amountVnd)}`);
+  if (closed) {
+    if (ticket.closedAt) lines.push(`🔒 Đóng lúc: ${ts(ticket.closedAt)}${ticket.closedBy ? ` bởi <@${ticket.closedBy}>` : ''}`);
+    if (ticket.channelId) lines.push(`🔗 Thread trao đổi: <#${ticket.channelId}>`);
+    lines.push('');
+    lines.push('-# Ticket đã đóng. Bài post được giữ lại trong kênh TICKET HỖ TRỢ để quản lý đối chiếu khi cần.');
+  } else {
+    if (ticket.channelId) lines.push(`🔗 Thread trao đổi: <#${ticket.channelId}>`);
+    lines.push('');
+    lines.push('-# Chỉ nhân viên / quản lý xem được bài post này. Trả lời và đóng ticket trong thread trao đổi ở trên.');
+  }
+  const container = new ContainerBuilder()
+    .setAccentColor(closed ? CLOSED_COLOR : confirmed ? CONFIRMED_COLOR : OPEN_COLOR)
+    .addTextDisplayComponents(textDisplay(lines.join('\n')));
+  return v2Payload([container]);
+}
+
 // Staff modal for an anonymous reply: the bot posts the text under a generic staff name (no manager name / avatar).
 function buildSayModal(ticket, config = null) {
   const staffLabel = staffLabelOf(config, ticket.kind);
@@ -139,4 +170,4 @@ function buildCloseModal(ticket) {
     );
 }
 
-module.exports = { buildTicketBoard, buildTicketChannelPanel, buildSayModal, buildCloseModal, buildStaffNameModal };
+module.exports = { buildTicketBoard, buildTicketChannelPanel, buildTicketForumRecord, buildSayModal, buildCloseModal, buildStaffNameModal };

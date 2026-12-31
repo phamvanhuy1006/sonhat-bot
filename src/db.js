@@ -201,6 +201,7 @@ function makeDb() {
        unique (guild_id, no)
      )`,
     'alter table tickets add column if not exists amount_vnd integer', // sponsor tickets: amount received (2026-12-30)
+    'alter table tickets add column if not exists forum_post_id text', // staff-only record post in the TICKET HỖ TRỢ forum (2027-01-01)
     "create unique index if not exists tickets_one_open on tickets (guild_id, creator_id) where status = 'open'",
     'create index if not exists tickets_guild_status on tickets (guild_id, status, created_at desc)',
   ];

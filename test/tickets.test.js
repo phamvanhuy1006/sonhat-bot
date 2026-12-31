@@ -277,8 +277,7 @@ describe('ticket service', () => {
     assert.equal(tickets.parseVnd('abc'), null);
     assert.equal(tickets.parseVnd('0'), null);
     assert.equal(tickets.parseVnd(''), null);
-    assert.equal(tickets.KINDS.sponsor.doneNotice, 'đã hỗ trợ');
-    assert.equal(tickets.KINDS.reward.staffLabel, 'Nhân viên ẩn danh');
+    assert.equal(tickets.KINDS.sponsor.label, 'Tài trợ');
     assert.equal(tickets.KINDS.sponsor.staffLabel, 'Nhân viên tiếp nhận tài trợ');
     assert.equal(tickets.KINDS.support.staffLabel, 'Nhân viên hỗ trợ');
     assert.equal(tickets.FORUM_NAME, 'TICKET HỖ TRỢ');
@@ -1495,8 +1494,8 @@ describe('closing a ticket (ticket:close)', () => {
     assert.equal(thread.parents.length, 0, 'archived in place, no category move');
 
     assert.equal(announce.sent.length, 1);
-    assert.equal(announce.sent[0].content, `<@${CREATOR}> đã nhận xong thưởng`);
-    assert.deepEqual(announce.sent[0].allowedMentions, { users: [CREATOR], parse: [] });
+    assert.equal(announce.sent[0].content, `<@&r-admin> 🎁 Ticket #0001 · Nhận thưởng đã đóng\n👤 Chủ ticket: <@${CREATOR}>\n🔒 Đóng bởi: <@${STAFF}>`);
+    assert.deepEqual(announce.sent[0].allowedMentions, { roles: ['r-admin'], parse: [] }, 'only the admin roles are pinged, never the creator');
 
     const panel = assertV2Message(log.edits.at(-1));
     assert.equal(panel.buttons.length, 0);
@@ -1525,6 +1524,22 @@ describe('closing a ticket (ticket:close)', () => {
     assert.equal(post.archived, false, 'the record post stays visible in the forum for lookups');
     assert.equal(post.locked, false);
     assert.equal(log.follows.length, 0);
+    const announce = w.channels.get('c-announce');
+    assert.equal(announce.sent.length, 1);
+    assert.match(announce.sent[0].content, /📰 Bài post: <#post-1>/);
+  });
+
+  it('the admin notice still goes out without a ping when no admin role is configured', async () => {
+    await seed({ adminRoleIds: [], ticketStaffRoleIds: ['r-staff'] });
+    const w = world();
+    w.addChannel('chan-ticket', {}, { thread: true });
+    const announce = w.addChannel('c-announce');
+    const t = await openTicket();
+    const { i } = interaction(w, { id: STAFF, roles: ['r-staff'] });
+    await handler.handle(i, ['ticket', 'close', t.id]);
+    assert.equal(announce.sent.length, 1);
+    assert.equal(announce.sent[0].content, `🎁 Ticket #0001 · Nhận thưởng đã đóng\n👤 Chủ ticket: <@${CREATOR}>\n🔒 Đóng bởi: <@${STAFF}>`);
+    assert.deepEqual(announce.sent[0].allowedMentions, { roles: [], parse: [] });
   });
 
   it('if the record post cannot be updated on close, the ticket still closes and staff are warned', async () => {
@@ -1579,7 +1594,8 @@ describe('closing a ticket (ticket:close)', () => {
     const { i } = interaction(w, { id: STAFF, roles: ['r-staff'] });
     await handler.handle(i, ['ticket', 'close', t.id]);
     assert.equal(notice.sent.length, 1);
-    assert.equal(notice.sent[0].content, `<@${CREATOR}> đã nhận xong thưởng`);
+    assert.equal(notice.sent[0].content, `<@&r-admin> 🎁 Ticket #0001 · Nhận thưởng đã đóng\n👤 Chủ ticket: <@${CREATOR}>\n🔒 Đóng bởi: <@${STAFF}>`);
+    assert.deepEqual(notice.sent[0].allowedMentions, { roles: ['r-admin'], parse: [] });
     assert.equal(announce.sent.length, 0, 'the shared announce channel is no longer used');
   });
 
@@ -1681,7 +1697,7 @@ describe('closing a ticket (ticket:close)', () => {
     assert.equal(assertV2Message(log.edits.at(-1)).buttons.length, 0);
   });
 
-  it('closing a sponsor ticket asks for the amount, announces "@creator đã hỗ trợ ... VND" and records it', async () => {
+  it('closing a sponsor ticket asks for the amount, notifies the admin roles with the amount and records it', async () => {
     await seed();
     const w = world();
     const thread = w.addChannel('chan-ticket', {}, { thread: true });
@@ -1710,8 +1726,8 @@ describe('closing a ticket (ticket:close)', () => {
     assert.equal(closed.status, 'closed');
     assert.equal(closed.amountVnd, 100000);
     assert.equal(announce.sent.length, 1);
-    assert.equal(announce.sent[0].content, `<@${CREATOR}> đã hỗ trợ 100.000 VND`);
-    assert.deepEqual(announce.sent[0].allowedMentions, { users: [CREATOR], parse: [] });
+    assert.equal(announce.sent[0].content, `<@&r-admin> 🤝 Ticket #0001 · Tài trợ đã đóng\n👤 Chủ ticket: <@${CREATOR}>\n🔒 Đóng bởi: <@${STAFF}>\n💰 Đã tài trợ: 100.000 VND`);
+    assert.deepEqual(announce.sent[0].allowedMentions, { roles: ['r-admin'], parse: [] });
     assert.equal(thread.edited.length, 1);
     assert.equal(thread.edited[0][0], 'msg-panel');
     assert.match(assertV2Message(thread.edited[0][1]).text, /Đã tài trợ: 100\.000 VND/);

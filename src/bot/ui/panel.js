@@ -435,7 +435,7 @@ function buildTicketSetupView(config, note, ctx = {}) {
     'Bấm nút ở bảng công khai → bot tạo thread riêng tư trong kênh đặt bảng ticket (người tạo + nhân viên/quản lý + bot) và 1 bài post trong kênh forum TICKET HỖ TRỢ (chỉ nhân viên/quản lý xem).',
     'Người tạo gửi ID game + tên nhân vật (ING) + yêu cầu trong thread; nhân viên trả lời ẩn danh rồi đóng.',
     'Bài post TICKET HỖ TRỢ: tiêu đề "số thứ tự - tên chủ ticket" (vd `0008 - Huy Pham`), tag Nhận Thưởng (nhận thưởng), Tặng Quà (tài trợ).',
-    'Đóng ticket: gỡ người tạo khỏi thread, đổi tên `archive-…`; có kênh lưu trữ thì copy hội thoại thành 1 bài post rồi xoá thread, không thì khoá + lưu trữ tại chỗ. Bài post TICKET HỖ TRỢ cập nhật trạng thái. Kênh thông báo nhận tin "đã nhận xong…".',
+    'Đóng ticket: gỡ người tạo khỏi thread, đổi tên `archive-…`; có kênh lưu trữ thì copy hội thoại thành 1 bài post rồi xoá thread, không thì khoá + lưu trữ tại chỗ. Bài post TICKET HỖ TRỢ cập nhật trạng thái. Kênh thông báo báo tin đóng ticket cho quản lý.',
     panelLine,
     forumLine,
     archiveLine,
@@ -474,7 +474,7 @@ function buildTicketSetupView(config, note, ctx = {}) {
 function buildTicketNoticeView(config, note, ctx = {}) {
   const noticeChan = new ChannelSelectMenuBuilder()
     .setCustomId('setup:tknoticechan')
-    .setPlaceholder('Kênh nhận thông báo đóng ticket (để trống = kênh thông báo chung)')
+    .setPlaceholder('Kênh nhận thông báo đóng ticket cho quản lý (để trống = kênh thông báo chung)')
     .setChannelTypes(ChannelType.GuildText)
     .setMinValues(0)
     .setMaxValues(1);
@@ -486,7 +486,7 @@ function buildTicketNoticeView(config, note, ctx = {}) {
       : '⚠️ Kênh thông báo ticket: _chưa chọn_ (chọn kênh riêng hoặc chọn kênh thông báo ở màn chính)';
   const lines = [
     '**📢 Kênh thông báo ticket**',
-    'Khi nhân viên đóng ticket, bot gửi tin "<@người tạo> đã nhận xong thưởng / đã hỗ trợ …" vào kênh này.',
+    'Khi nhân viên đóng ticket, bot tag role quản lý và gửi thông báo vào kênh này: ticket nào vừa đóng, chủ ticket, người đóng, số tiền tài trợ và bài post TICKET HỖ TRỢ. Người tạo ticket không bị tag.',
     'Để trống để dùng kênh thông báo chung của bot.',
     noticeLine,
   ];

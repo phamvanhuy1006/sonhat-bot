@@ -511,10 +511,15 @@ async function closeCore(interaction, config, found, amountVnd) {
     try {
       const announce = await interaction.client.channels.fetch(noticeChannelId);
       const k = KINDS[closed.kind] || KINDS.support;
-      const notice = closed.kind === 'sponsor' && closed.amountVnd
-        ? `<@${closed.creatorId}> ${k.doneNotice} ${formatVnd(closed.amountVnd)}`
-        : `<@${closed.creatorId}> ${k.doneNotice}`;
-      await announce.send({ content: notice, allowedMentions: { users: [closed.creatorId], parse: [] } });
+      // Admin notice, not a shout-out to the creator: pings the admin roles only and keeps the creator un-pinged.
+      const adminIds = (config.adminRoleIds || []).filter(Boolean);
+      const ping = adminIds.map((id) => `<@&${id}>`).join(' ');
+      const lines = [`${ping ? `${ping} ` : ''}${k.emoji} Ticket ${formatNo(closed.no)} · ${k.label} đã đóng`];
+      lines.push(`👤 Chủ ticket: <@${closed.creatorId}>`);
+      if (closed.closedBy) lines.push(`🔒 Đóng bởi: <@${closed.closedBy}>`);
+      if (closed.kind === 'sponsor' && closed.amountVnd) lines.push(`💰 Đã tài trợ: ${formatVnd(closed.amountVnd)}`);
+      if (closed.forumPostId) lines.push(`📰 Bài post: <#${closed.forumPostId}>`);
+      await announce.send({ content: lines.join('\n'), allowedMentions: { roles: adminIds, parse: [] } });
       notified = 'sent';
     } catch (err) {
       notified = 'failed';

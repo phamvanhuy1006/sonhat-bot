@@ -8,17 +8,17 @@ const ARCHIVE_FORUM_NAME = 'LƯU TRỮ TICKET';
 
 const KINDS = {
   reward: {
-    key: 'reward', label: 'Nhận thưởng', emoji: '🎁', slug: 'nhan-thuong', request: 'phần thưởng cần nhận', doneNotice: 'đã nhận xong thưởng', staffLabel: DEFAULT_STAFF_NAME, tag: 'Nhận Thưởng',
+    key: 'reward', label: 'Nhận thưởng', emoji: '🎁', slug: 'nhan-thuong', request: 'phần thưởng cần nhận', staffLabel: DEFAULT_STAFF_NAME, tag: 'Nhận Thưởng',
     confirmLabel: '✅ Đã nhận được', confirmedStatus: '🟢 Người tạo đã xác nhận nhận được', confirmedAtLabel: '✅ Xác nhận nhận được lúc',
     confirmedHint: '✅ Người tạo đã xác nhận nhận được — nhân viên có thể đóng ticket.', pendingHint: '-# Sau khi nhận xong, người tạo bấm **Đã nhận được** để nhân viên biết và đóng ticket.',
   },
   sponsor: {
-    key: 'sponsor', label: 'Tài trợ', emoji: '🤝', slug: 'tai-tro', request: 'số tiền muốn tài trợ', doneNotice: 'đã hỗ trợ', staffLabel: 'Nhân viên tiếp nhận tài trợ', tag: 'Tặng Quà',
+    key: 'sponsor', label: 'Tài trợ', emoji: '🤝', slug: 'tai-tro', request: 'số tiền muốn tài trợ', staffLabel: 'Nhân viên tiếp nhận tài trợ', tag: 'Tặng Quà',
     confirmLabel: '✅ Đã tài trợ xong', confirmedStatus: '🟢 Người tạo đã xác nhận đã tài trợ', confirmedAtLabel: '✅ Xác nhận đã tài trợ lúc',
     confirmedHint: '✅ Người tạo đã xác nhận đã tài trợ — nhân viên có thể đóng ticket.', pendingHint: '-# Sau khi tài trợ xong, người tạo bấm **Đã tài trợ xong** để nhân viên biết và đóng ticket.',
   },
   support: {
-    key: 'support', label: 'Hỗ trợ', emoji: '💬', slug: 'ho-tro', request: 'yêu cầu hỗ trợ', doneNotice: 'đã được hỗ trợ xong', staffLabel: 'Nhân viên hỗ trợ', tag: null,
+    key: 'support', label: 'Hỗ trợ', emoji: '💬', slug: 'ho-tro', request: 'yêu cầu hỗ trợ', staffLabel: 'Nhân viên hỗ trợ', tag: null,
     confirmLabel: '✅ Đã được hỗ trợ xong', confirmedStatus: '🟢 Người tạo đã xác nhận đã được hỗ trợ', confirmedAtLabel: '✅ Xác nhận đã được hỗ trợ lúc',
     confirmedHint: '✅ Người tạo đã xác nhận đã được hỗ trợ — nhân viên có thể đóng ticket.', pendingHint: '-# Sau khi được hỗ trợ xong, người tạo bấm **Đã được hỗ trợ xong** để nhân viên biết và đóng ticket.',
   },

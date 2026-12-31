@@ -538,10 +538,28 @@ async function closeCore(interaction, config, found, amountVnd) {
       logEvent('ticket', 'notice_failed', { ...ixCtx(interaction), no: closed.no, channel: noticeChannelId, err });
     }
   }
+  let thanked = 'skipped';
+  if (closed.kind === 'sponsor' && closed.amountVnd && config.ticketThanksChannelId) {
+    try {
+      const thanks = await interaction.client.channels.fetch(config.ticketThanksChannelId);
+      // Public thank-you for gift donors: pings the donor only (unlike the admin-only close notice above).
+      const lines = [
+        `💝 **Cảm ơn <@${closed.creatorId}> đã tặng quà cho bang!**`,
+        `🤝 Ticket ${formatNo(closed.no)} · ${KINDS.sponsor.label}`,
+        `💰 Đã tài trợ: **${formatVnd(closed.amountVnd)}**`,
+      ];
+      await thanks.send({ content: lines.join('\n'), allowedMentions: { users: [closed.creatorId], parse: [] } });
+      thanked = 'sent';
+    } catch (err) {
+      thanked = 'failed';
+      warnings.push('Không đăng được lời cảm ơn vào kênh cảm ơn tặng quà.');
+      logEvent('ticket', 'thanks_failed', { ...ixCtx(interaction), no: closed.no, channel: config.ticketThanksChannelId, err });
+    }
+  }
   const forumWarn = await updateForumRecord(interaction.client, closed);
   if (forumWarn) warnings.push(forumWarn);
-  logEvent('ticket', 'closed', { ...ixCtx(interaction), no: closed.no, kind: closed.kind, channel: closed.channelId, forumPost: closed.forumPostId || undefined, notified, noticeChannel: noticeChannelId || undefined, amountVnd: closed.amountVnd || undefined });
-  return { closed, channel, warnings, notified, archive };
+  logEvent('ticket', 'closed', { ...ixCtx(interaction), no: closed.no, kind: closed.kind, channel: closed.channelId, forumPost: closed.forumPostId || undefined, notified, noticeChannel: noticeChannelId || undefined, thanked, thanksChannel: config.ticketThanksChannelId || undefined, amountVnd: closed.amountVnd || undefined });
+  return { closed, channel, warnings, notified, thanked, archive };
 }
 
 // send(warnings, moved) delivers the staff-facing response; it runs once with the pre-delete state when the thread
@@ -627,7 +645,7 @@ async function onCloseSubmit(interaction, id) {
   }
   await finishClose(interaction, { ...res, warnings }, async (allWarnings, moved) => {
     if (allWarnings.length) await fail(interaction, `⚠️ Đã đóng ticket ${formatNo(res.closed.no)} nhưng:\n- ${allWarnings.join('\n- ')}`);
-    else await fail(interaction, `✅ Đã đóng ticket ${formatNo(res.closed.no)}${moved ? ', lưu hội thoại vào kênh LƯU TRỮ TICKET' : ''}${res.notified === 'sent' ? ' và đã gửi thông báo' : ''}.`);
+    else await fail(interaction, `✅ Đã đóng ticket ${formatNo(res.closed.no)}${moved ? ', lưu hội thoại vào kênh LƯU TRỮ TICKET' : ''}${res.notified === 'sent' ? ' và đã gửi thông báo' : ''}${res.thanked === 'sent' ? ', đã đăng lời cảm ơn tặng quà' : ''}.`);
     return true;
   });
 }

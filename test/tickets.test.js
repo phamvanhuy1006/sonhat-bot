@@ -560,7 +560,7 @@ describe('ticket setup in /setup', () => {
     assert.deepEqual(rows.slice(0, 2).map((r) => r.components[0].custom_id), ['setup:tkchan', 'setup:tkroles']);
     assert.equal(rows[1].components[0].max_values, 10);
     assert.deepEqual(rows[2].components.map((c) => c.custom_id), ['setup:tkpost', 'setup:tkforum', 'setup:tknotice', 'setup:tkname']);
-    assert.deepEqual(rows[3].components.map((c) => c.custom_id), ['setup:tkarchive', 'setup:tkback']);
+    assert.deepEqual(rows[3].components.map((c) => c.custom_id), ['setup:tkarchive', 'setup:tkthanks', 'setup:tkback']);
     assert.match(v.content, /<#c-panel>/);
     assert.match(v.content, /<#c-forum>/);
     assert.match(v.content, /<#c-archive>/);
@@ -589,6 +589,18 @@ describe('ticket setup in /setup', () => {
     assert.match(notice.content, /<#c-notice>/);
     const noticeFallback = buildSetupView({ ...CFG(), announceChannelId: 'c-ann' }, null, { view: 'ticketNotice' });
     assert.match(noticeFallback.content, /dùng kênh thông báo chung/);
+
+    assert.match(fallback.content, /Kênh cảm ơn tặng quà: _chưa chọn_/);
+    const thanks = buildSetupView({ ...CFG(), ticketThanksChannelId: 'c-thanks' }, null, { view: 'ticketThanks' });
+    const thanksMsg = assertMessage(thanks);
+    assert.equal(thanksMsg.rows.length, 2);
+    assert.equal(thanksMsg.rows[0].components[0].custom_id, 'setup:tkthankschan');
+    assert.deepEqual(thanksMsg.rows[1].components.map((c) => c.custom_id), ['setup:tkthanksback']);
+    assert.match(thanks.content, /Kênh cảm ơn tặng quà: <#c-thanks>/);
+    assert.match(thanks.content, /tag người tặng quà/);
+    const thanksFallback = buildSetupView(CFG(), null, { view: 'ticketThanks' });
+    assert.match(thanksFallback.content, /Kênh cảm ơn tặng quà: _chưa chọn_/);
+    assert.match(thanksFallback.content, /không đăng lời cảm ơn/);
   });
 
   it('saving the ticket fields and posting the board through the /setup handler', async () => {
@@ -631,6 +643,14 @@ describe('ticket setup in /setup', () => {
     assert.equal((await guildConfigService.getConfig(G, { fresh: true })).ticketNoticeChannelId, 'c-notice');
     assert.match(carry.view.content, /<#c-notice>/);
     await realSetup(i, ['setup', 'tknoticeback']);
+    assert.ok(assertMessage(carry.view).customIds.has('setup:tkpost'));
+    await realSetup(i, ['setup', 'tkthanks']);
+    assert.ok(assertMessage(carry.view).customIds.has('setup:tkthankschan'));
+    i.values = ['c-thanks'];
+    await realSetup(i, ['setup', 'tkthankschan']);
+    assert.equal((await guildConfigService.getConfig(G, { fresh: true })).ticketThanksChannelId, 'c-thanks');
+    assert.match(carry.view.content, /<#c-thanks>/);
+    await realSetup(i, ['setup', 'tkthanksback']);
     assert.ok(assertMessage(carry.view).customIds.has('setup:tkpost'));
     i.values = [];
     await realSetup(i, ['setup', 'tkpost']);
@@ -1754,6 +1774,73 @@ describe('closing a ticket (ticket:close)', () => {
     assert.match(record.text, /Đã tài trợ: 250\.000 VND/);
     assert.match(record.text, /Ticket đã đóng/);
     assert.equal(record.buttons.length, 0);
+  });
+
+  it('closing a sponsor ticket posts a thank-you in the thanks channel pinging the donor; other kinds and no channel post nothing', async () => {
+    await seed({ ticketThanksChannelId: 'c-thanks' });
+    const w = world();
+    w.addChannel('chan-ticket', {}, { thread: true });
+    const announce = w.addChannel('c-announce');
+    const thanks = w.addChannel('c-thanks');
+    const t = await openTicket({ kind: 'sponsor' });
+    const fields = { getTextInputValue: (id) => (id === 'amount' ? '100.000' : '') };
+    const submit = interaction(w, { id: STAFF, roles: ['r-staff'], fields });
+    await handler.handle(submit.i, ['ticket', 'closeModal', t.id]);
+    assert.equal(thanks.sent.length, 1);
+    assert.equal(thanks.sent[0].content, `💝 **Cảm ơn <@${CREATOR}> đã tặng quà cho bang!**\n🤝 Ticket #0001 · Tài trợ\n💰 Đã tài trợ: **100.000 VND**`);
+    assert.deepEqual(thanks.sent[0].allowedMentions, { users: [CREATOR], parse: [] }, 'only the donor is pinged');
+    assert.equal(announce.sent.length, 1);
+    assert.deepEqual(announce.sent[0].allowedMentions, { roles: ['r-admin'], parse: [] });
+    assert.match(submit.log.edits.at(-1).content, /đã đăng lời cảm ơn tặng quà/);
+
+    await seed({ ticketThanksChannelId: 'c-thanks' });
+    const w2 = world();
+    w2.addChannel('chan-ticket', {}, { thread: true });
+    w2.addChannel('c-announce');
+    const thanks2 = w2.addChannel('c-thanks');
+    const reward = await openTicket({ kind: 'reward' });
+    const close = interaction(w2, { id: STAFF, roles: ['r-staff'] });
+    await handler.handle(close.i, ['ticket', 'close', reward.id]);
+    assert.equal(thanks2.sent.length, 0, 'reward tickets never post a thank-you');
+
+    await seed({ ticketThanksChannelId: null });
+    const w3 = world();
+    w3.addChannel('chan-ticket', {}, { thread: true });
+    w3.addChannel('c-announce');
+    const t3 = await openTicket({ kind: 'sponsor' });
+    const submit3 = interaction(w3, { id: STAFF, roles: ['r-staff'], fields });
+    await handler.handle(submit3.i, ['ticket', 'closeModal', t3.id]);
+    assert.equal(w3.channels.get('c-announce').sent.length, 1, 'without a configured channel the close still works');
+    assert.ok(!/cảm ơn/.test(submit3.log.edits.at(-1).content));
+  });
+
+  it('a thanks channel that is missing or refuses the message warns the closer but still closes the ticket', async () => {
+    await seed({ ticketThanksChannelId: 'c-gone' });
+    const w = world();
+    const thread = w.addChannel('chan-ticket', {}, { thread: true });
+    const announce = w.addChannel('c-announce');
+    const t = await openTicket({ kind: 'sponsor', forumPostId: 'post-1' });
+    const record = w.addChannel('post-1', {}, { thread: true });
+    const fields = { getTextInputValue: (id) => (id === 'amount' ? '200000' : '') };
+    const submit = interaction(w, { id: STAFF, roles: ['r-staff'], fields });
+    await handler.handle(submit.i, ['ticket', 'closeModal', t.id]);
+    assert.equal((await tickets.get(G, t.id)).status, 'closed');
+    assert.equal(announce.sent.length, 1);
+    assert.equal(record.edited.length, 1);
+    assert.equal(thread.archived, true);
+    assert.match(submit.log.edits.at(-1).content, /Không đăng được lời cảm ơn vào kênh cảm ơn tặng quà\./);
+
+    await seed({ ticketThanksChannelId: 'c-denied' });
+    const w2 = world();
+    w2.addChannel('chan-ticket', {}, { thread: true });
+    w2.addChannel('c-announce');
+    const denied = w2.addChannel('c-denied', {}, { failSend: true });
+    const t2 = await openTicket({ kind: 'sponsor' });
+    const submit2 = interaction(w2, { id: STAFF, roles: ['r-staff'], fields });
+    await handler.handle(submit2.i, ['ticket', 'closeModal', t2.id]);
+    assert.equal(denied.sent.length, 0);
+    assert.equal((await tickets.get(G, t2.id)).status, 'closed');
+    assert.match(submit2.log.edits.at(-1).content, /Không đăng được lời cảm ơn vào kênh cảm ơn tặng quà\./);
   });
 
   it('closing with LƯU TRỮ TICKET configured copies the conversation into one archive post, updates the record, and deletes the thread', async () => {

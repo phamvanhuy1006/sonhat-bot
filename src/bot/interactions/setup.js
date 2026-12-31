@@ -66,7 +66,7 @@ function ticketHealth(guild) {
 async function setupView(interaction, config, note, view = null) {
   const guild = interaction.guild;
   if (view === 'ticket') return buildSetupView(config, note, { guild, view, health: ticketHealth(guild) });
-  if (view === 'gn' || view === 'feat' || view === 'adv' || view === 'ticketNotice') return buildSetupView(config, note, { guild, view });
+  if (view === 'gn' || view === 'feat' || view === 'adv' || view === 'ticketNotice' || view === 'ticketThanks') return buildSetupView(config, note, { guild, view });
   if (view === 'ev') return buildSetupView(config, note, { guild, view, watchOn: require('../client').messageContentEnabled() }); // (lazy: client.js loads this module)
   if (view === 'gate') return buildSetupView(config, note, { guild, view, health: gateHealth(config, guild) });
   if (view === 'gate2') return buildSetupView(config, note, { guild, view });
@@ -192,6 +192,17 @@ async function handle(interaction, parts) {
       view = 'ticketNotice';
       config = await updateConfig(interaction.guildId, { ticketNoticeChannelId: values[0] || null });
       logEvent('setup', 'channel_set', { ...ixCtx(interaction), select: 'tknoticechan', set: Boolean(values[0]) });
+      break;
+    case 'tkthanks':
+      view = 'ticketThanks';
+      break;
+    case 'tkthanksback':
+      view = 'ticket';
+      break;
+    case 'tkthankschan':
+      view = 'ticketThanks';
+      config = await updateConfig(interaction.guildId, { ticketThanksChannelId: values[0] || null });
+      logEvent('setup', 'channel_set', { ...ixCtx(interaction), select: 'tkthankschan', set: Boolean(values[0]) });
       break;
     case 'tkchan':
       view = 'ticket';

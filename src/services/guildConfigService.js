@@ -289,6 +289,7 @@ function defaultConfig(guildId) {
     ticketForumChannelId: null, // forum channel "TICKET HỖ TRỢ": staff-only record post per ticket (title "0008 - <creator>", tags Nhận Thưởng / Tặng Quà)
     ticketArchiveForumChannelId: null, // forum channel "LƯU TRỮ TICKET" (staff-only): closed tickets' conversation copy before the thread is deleted
     ticketNoticeChannelId: null, // where closed-ticket notices for the admin roles go (falls back to announceChannelId)
+    ticketThanksChannelId: null, // where closed sponsor tickets post a public thank-you pinging the donor (null = no post)
     ticketPanelChannelId: null,
     ticketPanelMessageId: null,
     ticketArchiveCategoryId: null, // legacy: where closed channel tickets were moved (thread tickets are archived in place)

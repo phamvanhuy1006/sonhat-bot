@@ -430,9 +430,12 @@ function buildTicketSetupView(config, note, ctx = {}) {
   const staffName = config.ticketStaffName
     ? `**${config.ticketStaffName}** (dùng cho mọi loại ticket)`
     : `_mặc định_ (Nhận thưởng: "${KINDS.reward.staffLabel}", Hỗ trợ: "${KINDS.support.staffLabel}", Tài trợ: "${KINDS.sponsor.staffLabel}")`;
+  const thanksLine = config.ticketThanksChannelId
+    ? channelLine('Kênh cảm ơn tặng quà', config.ticketThanksChannelId, ctx.guild)
+    : '⚪ Kênh cảm ơn tặng quà: _chưa chọn_';
   const lines = [
     '**🎁 Ticket nhận thưởng**',
-    'Bấm nút ở bảng công khai → bot tạo thread riêng tư trong kênh đặt bảng ticket (người tạo + nhân viên/quản lý + bot) và 1 bài post trong kênh forum TICKET HỖ TRỢ (chỉ nhân viên/quản lý xem).',
+    'Bấm nút ở bảng công khai → bot tạo thread riêng tư (người tạo + nhân viên/quản lý + bot) và 1 bài post trong kênh forum TICKET HỖ TRỢ (chỉ nhân viên/quản lý xem).',
     'Người tạo gửi ID game + tên nhân vật (ING) + yêu cầu trong thread; nhân viên trả lời ẩn danh rồi đóng.',
     'Bài post TICKET HỖ TRỢ: tiêu đề "số thứ tự - tên chủ ticket" (vd `0008 - Huy Pham`), tag Nhận Thưởng (nhận thưởng), Tặng Quà (tài trợ).',
     'Đóng ticket: gỡ người tạo khỏi thread, đổi tên `archive-…`; có kênh lưu trữ thì copy hội thoại thành 1 bài post rồi xoá thread, không thì khoá + lưu trữ tại chỗ. Bài post TICKET HỖ TRỢ cập nhật trạng thái. Kênh thông báo báo tin đóng ticket cho quản lý.',
@@ -440,10 +443,11 @@ function buildTicketSetupView(config, note, ctx = {}) {
     forumLine,
     archiveLine,
     noticeLine,
+    thanksLine,
     `✅ Role nhân viên ticket: ${staffIds.length ? staffIds.map((id) => `<@&${id}>`).join(' ') : '_chưa chọn_'}`,
     `✅ Role quản lý: ${config.adminRoleIds.length ? config.adminRoleIds.map((id) => `<@&${id}>`).join(' ') : '_người có quyền Quản lý máy chủ_'}`,
     `✏️ Tên nhân viên ẩn danh: ${staffName}`,
-    '-# 📌 tự cấp quyền Xem kênh, Gửi tin nhắn trong thread, Quản lý thread cho role nhân viên / quản lý ở kênh đặt bảng ticket (bot cần Quản lý role). 📰 / 🗂 kênh forum TICKET HỖ TRỢ + LƯU TRỮ TICKET (bot cần Quản lý kênh).',
+    '-# 📌 tự cấp quyền Xem kênh, Gửi tin nhắn trong thread, Quản lý thread cho role nhân viên / quản lý ở kênh bảng ticket (cần Quản lý role). 📰 / 🗂 kênh forum TICKET HỖ TRỢ + LƯU TRỮ TICKET (cần Quản lý kênh).',
   ];
   if (ctx.health && ctx.health.length) {
     lines.push('', '**Kiểm tra**', ...ctx.health.map((h) => (/^(-#|ℹ️)/.test(h.text) ? h.text : `${h.ok ? '✅' : '⚠️'} ${h.text}`)));
@@ -463,6 +467,7 @@ function buildTicketSetupView(config, note, ctx = {}) {
       ),
       new ActionRowBuilder().addComponents(
         button('setup:tkarchive', '🗂 Kênh lưu trữ ticket', ButtonStyle.Secondary),
+        button('setup:tkthanks', '💝 Kênh cảm ơn', ButtonStyle.Secondary),
         button('setup:tkback', '↩ Tính năng', ButtonStyle.Secondary)
       ),
     ],
@@ -497,6 +502,36 @@ function buildTicketNoticeView(config, note, ctx = {}) {
     components: [
       new ActionRowBuilder().addComponents(noticeChan),
       new ActionRowBuilder().addComponents(button('setup:tknoticeback', '↩ Cấu hình ticket', ButtonStyle.Secondary)),
+    ],
+  };
+}
+
+// The 💝 ticket thanks screen (ctx.view === 'ticketThanks'): when a sponsor ticket closes with an amount, the bot posts
+// a public thank-you pinging the donor here. No fallback channel: left empty, no thank-you is posted.
+function buildTicketThanksView(config, note, ctx = {}) {
+  const thanksChan = new ChannelSelectMenuBuilder()
+    .setCustomId('setup:tkthankschan')
+    .setPlaceholder('Kênh đăng lời cảm ơn người tặng quà (để trống = không đăng)')
+    .setChannelTypes(ChannelType.GuildText)
+    .setMinValues(0)
+    .setMaxValues(1);
+  if (config.ticketThanksChannelId) thanksChan.setDefaultChannels(config.ticketThanksChannelId);
+  const thanksLine = config.ticketThanksChannelId
+    ? channelLine('Kênh cảm ơn tặng quà', config.ticketThanksChannelId, ctx.guild)
+    : '⚪ Kênh cảm ơn tặng quà: _chưa chọn_ — chưa đăng lời cảm ơn.';
+  const lines = [
+    '**💝 Kênh cảm ơn tặng quà**',
+    'Khi nhân viên đóng ticket Tặng Quà và nhập số tiền tài trợ, bot đăng lời cảm ơn vào kênh này: tag người tặng quà (chủ ticket) kèm số tiền đã tài trợ. Ticket Nhận thưởng / Hỗ trợ không đăng.',
+    'Để trống để không đăng lời cảm ơn.',
+    thanksLine,
+  ];
+  if (note) lines.push('', note);
+  return {
+    content: truncate(lines.join('\n'), 2000),
+    allowedMentions: { parse: [] },
+    components: [
+      new ActionRowBuilder().addComponents(thanksChan),
+      new ActionRowBuilder().addComponents(button('setup:tkthanksback', '↩ Cấu hình ticket', ButtonStyle.Secondary)),
     ],
   };
 }
@@ -577,6 +612,7 @@ function buildSetupView(config, note, ctx = {}) {
   if (ctx.view === 'feat') return buildFeaturesSetupView(config, note);
   if (ctx.view === 'ticket') return buildTicketSetupView(config, note, ctx);
   if (ctx.view === 'ticketNotice') return buildTicketNoticeView(config, note, ctx);
+  if (ctx.view === 'ticketThanks') return buildTicketThanksView(config, note, ctx);
   if (ctx.view === 'adv') return buildAdvancedSetupView(config, note, ctx);
   if (ctx.view === 'gate') return buildGateSetupView(config, note, ctx);
   if (ctx.view === 'gate2') return buildGatePage2View(config, note, ctx);

@@ -6,9 +6,9 @@
 const { ChannelType, OverwriteType, PermissionFlagsBits, MessageFlags } = require('discord.js');
 const db = require('../../db');
 const tickets = require('../../services/ticketService');
-const { KINDS, FORUM_TAGS, isKind, formatNo, channelName, archiveName, tagOf, postName, staffRoleIds, staffLabelOf, formatVnd, parseVnd } = tickets;
+const { KINDS, FORUM_TAGS, isKind, formatNo, channelName, archiveName, archivePostName, tagOf, postName, staffRoleIds, staffLabelOf, formatVnd, parseVnd } = tickets;
 const { getConfigOrDefault } = require('../../services/guildConfigService');
-const { buildTicketChannelPanel, buildTicketForumRecord, buildSayModal, buildCloseModal } = require('../ui/tickets');
+const { buildTicketChannelPanel, buildTicketForumRecord, buildTicketArchive, buildSayModal, buildCloseModal } = require('../ui/tickets');
 const { v2Create } = require('../ui/common');
 const { isAdmin, memberRoleIds } = require('../permissions');
 const { NO_PERMISSION, eph } = require('./common');
@@ -83,11 +83,11 @@ function creatorNameOf(interaction) {
 }
 
 // Keeps the staff-only TICKET HỖ TRỢ forum post in step with the ticket row (creator confirm, staff close).
-async function updateForumRecord(client, ticket) {
+async function updateForumRecord(client, ticket, opts = null) {
   if (!ticket || !ticket.forumPostId) return null;
   try {
     const post = await client.channels.fetch(ticket.forumPostId);
-    await post.messages.edit(ticket.forumPostId, buildTicketForumRecord(ticket));
+    await post.messages.edit(ticket.forumPostId, buildTicketForumRecord(ticket, opts || undefined));
     return null;
   } catch (err) {
     console.error('[ticket] forum record:', err.message);
@@ -305,6 +305,113 @@ async function onSaySubmit(interaction, id) {
   return fail(interaction, `✅ Đã gửi ẩn danh vào ticket ${formatNo(ticket.no)}.`);
 }
 
+const ARCHIVE_MAX_PAGES = 20;
+
+// Every message of a ticket thread, oldest first (Discord returns batches newest first).
+async function fetchThreadMessages(channel) {
+  const batches = [];
+  let before;
+  for (let page = 0; page < ARCHIVE_MAX_PAGES; page++) {
+    const fetched = await channel.messages.fetch({ limit: 100, before });
+    if (!fetched || !fetched.size) break;
+    const list = [...fetched.values()];
+    const oldest = list[list.length - 1] && list[list.length - 1].id;
+    list.reverse();
+    batches.unshift(list);
+    if (fetched.size < 100 || !oldest || oldest === before) break;
+    before = oldest;
+  }
+  return batches.flat();
+}
+
+async function archiveCreatorName(interaction, ticket) {
+  try {
+    const members = interaction.guild && interaction.guild.members;
+    if (members && typeof members.fetch === 'function') {
+      const member = await members.fetch(ticket.creatorId);
+      const name = member && ((member.displayName || member.nickname) || (member.user && (member.user.globalName || member.user.username)));
+      if (name) return name;
+    }
+  } catch (err) {
+    console.error('[ticket] archive creator name:', err.message);
+  }
+  return 'Thành viên';
+}
+
+// Copies the closed ticket's thread into one post of the staff-only LƯU TRỮ TICKET forum, then deletes the thread from
+// the ticket channel. Fails closed (returns ok:false) so the caller can archive the thread in place instead.
+async function archiveThreadToForum(interaction, config, closed, channel) {
+  const archiveId = config.ticketArchiveForumChannelId;
+  let forum = null;
+  try {
+    forum = await interaction.client.channels.fetch(archiveId);
+    if (!forum || forum.type !== ChannelType.GuildForum || !forum.threads || typeof forum.threads.create !== 'function') {
+      throw new Error('kênh LƯU TRỮ TICKET không phải kênh forum');
+    }
+  } catch (err) {
+    console.error('[ticket] archive forum:', err.message);
+    logEvent('ticket', 'archive_failed', { ...ixCtx(interaction), no: closed.no, channel: channel.id, forum: archiveId, err });
+    return { ok: false, warning: 'Không tìm thấy kênh forum LƯU TRỮ TICKET (có thể đã bị xoá) — ticket vẫn được lưu trữ tại chỗ. Báo quản lý tạo lại bằng 🗂 Kênh lưu trữ ticket.' };
+  }
+  let messages;
+  try {
+    messages = await fetchThreadMessages(channel);
+  } catch (err) {
+    console.error('[ticket] archive messages:', err.message);
+    logEvent('ticket', 'archive_failed', { ...ixCtx(interaction), no: closed.no, channel: channel.id, forum: archiveId, err });
+    return { ok: false, warning: 'Không đọc được tin nhắn trong thread ticket để lưu trữ — ticket vẫn được lưu trữ tại chỗ.' };
+  }
+  const { chunks } = buildTicketArchive(closed, messages, { botId: interaction.client.user && interaction.client.user.id });
+  const name = archivePostName(closed.kind, closed.no, await archiveCreatorName(interaction, closed));
+  const warnings = [];
+  let post = null;
+  try {
+    const [first, ...rest] = chunks;
+    try {
+      post = await forum.threads.create({
+        name,
+        autoArchiveDuration: THREAD_WEEK,
+        message: { content: first.content, allowedMentions: NO_MENTIONS, ...(first.files.length ? { files: first.files } : {}) },
+      });
+    } catch (err) {
+      if (!first.files.length) throw err;
+      console.error('[ticket] archive files:', err.message);
+      post = await forum.threads.create({ name, autoArchiveDuration: THREAD_WEEK, message: { content: first.content, allowedMentions: NO_MENTIONS } });
+      warnings.push('Một số tệp đính kèm không tải lại được vào bài lưu trữ (link gốc vẫn còn trong nội dung).');
+    }
+    for (const chunk of rest) {
+      try {
+        await post.send({ content: chunk.content, allowedMentions: NO_MENTIONS, ...(chunk.files.length ? { files: chunk.files } : {}) });
+      } catch (err) {
+        if (!chunk.files.length) throw err;
+        console.error('[ticket] archive files:', err.message);
+        await post.send({ content: chunk.content, allowedMentions: NO_MENTIONS });
+        warnings.push('Một số tệp đính kèm không tải lại được vào bài lưu trữ (link gốc vẫn còn trong nội dung).');
+      }
+    }
+  } catch (err) {
+    if (post && typeof post.delete === 'function') {
+      try {
+        await post.delete();
+      } catch (delErr) {
+        console.error('[ticket] cleanup archive post:', delErr.message);
+      }
+    }
+    console.error('[ticket] archive post:', err.message);
+    logEvent('ticket', 'archive_failed', { ...ixCtx(interaction), no: closed.no, channel: channel.id, forum: archiveId, err });
+    return { ok: false, warning: 'Không lưu được hội thoại vào kênh LƯU TRỮ TICKET (kiểm tra quyền của bot ở kênh đó) — ticket vẫn được lưu trữ tại chỗ.' };
+  }
+  try {
+    await channel.delete();
+  } catch (err) {
+    console.error('[ticket] archive delete thread:', err.message);
+    logEvent('ticket', 'archive_delete_failed', { ...ixCtx(interaction), no: closed.no, channel: channel.id, forum: archiveId, post: post.id, err });
+    return { ok: false, postId: post.id, warning: `Đã lưu hội thoại vào kênh LƯU TRỮ TICKET nhưng không xoá được thread ticket khỏi kênh đặt bảng (bot thiếu quyền Quản lý thread).` };
+  }
+  logEvent('ticket', 'archived', { ...ixCtx(interaction), no: closed.no, kind: closed.kind, channel: channel.id, forum: archiveId, post: post.id, messages: messages.length, chunks: chunks.length });
+  return { ok: true, postId: post.id, warnings };
+}
+
 async function closeCore(interaction, config, found, amountVnd) {
   const closed = await tickets.closeTicket(interaction.guildId, found.id, interaction.user.id, amountVnd);
   if (!closed) return { alreadyClosed: true, current: await tickets.get(interaction.guildId, found.id) };
@@ -337,14 +444,23 @@ async function closeCore(interaction, config, found, amountVnd) {
       warnings.push('Không đổi tên được thread lưu trữ.');
       logEvent('ticket', 'rename_failed', { ...ixCtx(interaction), no: closed.no, channel: channel.id, err });
     }
-    archive = async () => {
+    const archiveInPlace = async () => {
       try {
         await channel.edit({ locked: true, archived: true });
-        return [];
+        return { warnings: [], moved: false };
       } catch (err) {
         logEvent('ticket', 'archive_failed', { ...ixCtx(interaction), no: closed.no, channel: channel.id, err });
-        return ['Không khoá / lưu trữ được thread ticket (bot thiếu quyền Quản lý thread) — thread vẫn đang mở.'];
+        return { warnings: ['Không khoá / lưu trữ được thread ticket (bot thiếu quyền Quản lý thread) — thread vẫn đang mở.'], moved: false };
       }
+    };
+    archive = async () => {
+      if (config.ticketArchiveForumChannelId) {
+        const moved = await archiveThreadToForum(interaction, config, closed, channel);
+        if (moved.ok) return { warnings: moved.warnings, moved: true, postId: moved.postId };
+        const fallback = await archiveInPlace();
+        return { warnings: [moved.warning, ...fallback.warnings], moved: false, postId: moved.postId };
+      }
+      return archiveInPlace();
     };
   } else if (channel) {
     // Legacy channel tickets created before the thread switch: old overwrite logic, still hidden + moved to the archive category.
@@ -412,6 +528,21 @@ async function closeCore(interaction, config, found, amountVnd) {
   return { closed, channel, warnings, notified, archive };
 }
 
+async function finishClose(interaction, res) {
+  const warnings = [...res.warnings];
+  let moved = false;
+  if (res.archive) {
+    const done = await res.archive();
+    warnings.push(...(done.warnings || []));
+    moved = Boolean(done.moved);
+    if (done.postId) {
+      const w = await updateForumRecord(interaction.client, res.closed, { archivePostId: done.postId });
+      if (w) warnings.push(w);
+    }
+  }
+  return { warnings, moved };
+}
+
 async function onClose(interaction, id) {
   const config = (await getConfigOrDefault(interaction.guildId)) || {};
   if (!isTicketStaff(interaction, config)) return interaction.reply(eph(NO_PERMISSION));
@@ -430,12 +561,18 @@ async function onClose(interaction, id) {
   } catch (err) {
     console.error('[ticket] panel after close:', err.message);
   }
-  if (res.archive) res.warnings.push(...(await res.archive()));
-  if (res.warnings.length) {
+  const { warnings, moved } = await finishClose(interaction, res);
+  if (warnings.length) {
     try {
-      await interaction.followUp(eph(`⚠️ Đã đóng ticket ${formatNo(res.closed.no)} nhưng:\n- ${res.warnings.join('\n- ')}`, { allowedMentions: NO_MENTIONS }));
+      await interaction.followUp(eph(`⚠️ Đã đóng ticket ${formatNo(res.closed.no)} nhưng:\n- ${warnings.join('\n- ')}`, { allowedMentions: NO_MENTIONS }));
     } catch (err) {
       console.error('[ticket] close warning:', err.message);
+    }
+  } else if (moved) {
+    try {
+      await interaction.followUp(eph(`✅ Đã đóng ticket ${formatNo(res.closed.no)} và lưu hội thoại vào kênh LƯU TRỮ TICKET.`, { allowedMentions: NO_MENTIONS }));
+    } catch (err) {
+      console.error('[ticket] close archive notice:', err.message);
     }
   }
 }
@@ -462,9 +599,9 @@ async function onCloseSubmit(interaction, id) {
       console.error('[ticket] panel after close:', err.message);
     }
   }
-  if (res.archive) warnings.push(...(await res.archive()));
-  if (warnings.length) return fail(interaction, `⚠️ Đã đóng ticket ${formatNo(res.closed.no)} nhưng:\n- ${warnings.join('\n- ')}`);
-  return fail(interaction, `✅ Đã đóng ticket ${formatNo(res.closed.no)}${res.notified === 'sent' ? ' và đã gửi thông báo' : ''}.`);
+  const { warnings: panelWarnings, moved } = await finishClose(interaction, { ...res, warnings });
+  if (panelWarnings.length) return fail(interaction, `⚠️ Đã đóng ticket ${formatNo(res.closed.no)} nhưng:\n- ${panelWarnings.join('\n- ')}`);
+  return fail(interaction, `✅ Đã đóng ticket ${formatNo(res.closed.no)}${moved ? ', lưu hội thoại vào kênh LƯU TRỮ TICKET' : ''}${res.notified === 'sent' ? ' và đã gửi thông báo' : ''}.`);
 }
 
 async function handle(interaction, parts) {

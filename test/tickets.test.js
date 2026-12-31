@@ -9,7 +9,7 @@ const guildConfigService = require('../src/services/guildConfigService');
 const { clearConfigCache, defaultConfig, updateConfig } = guildConfigService;
 const { NEW_GUILD_DEFAULTS } = require('../src/services/features');
 const tickets = require('../src/services/ticketService');
-const { buildTicketBoard, buildTicketChannelPanel, buildTicketForumRecord, buildSayModal, buildCloseModal, buildStaffNameModal } = require('../src/bot/ui/tickets');
+const { buildTicketBoard, buildTicketChannelPanel, buildTicketForumRecord, buildTicketArchive, buildSayModal, buildCloseModal, buildStaffNameModal } = require('../src/bot/ui/tickets');
 const { buildSetupView } = require('../src/bot/ui/panel');
 const handler = require('../src/bot/interactions/tickets');
 const { isTicketStaff } = handler;
@@ -34,6 +34,11 @@ const CFG = () => ({ ...defaultConfig(G), features: { ...NEW_GUILD_DEFAULTS, tic
 
 function makeChannel(id, opts = {}, flags = {}) {
   let msgNo = 0;
+  const collection = (list) => {
+    const map = new Map(list.map((m) => [m.id, m]));
+    map.last = () => list[list.length - 1];
+    return map;
+  };
   const ch = {
     id,
     name: opts.name || id,
@@ -50,6 +55,7 @@ function makeChannel(id, opts = {}, flags = {}) {
     permEdits: [],
     edits: [],
     events: [],
+    msgList: [],
     isThread: () => false,
     send: async (payload) => {
       const failing = typeof flags.failSend === 'function' ? flags.failSend() : flags.failSend;
@@ -58,6 +64,16 @@ function makeChannel(id, opts = {}, flags = {}) {
       return { id: `m-${++msgNo}` };
     },
     messages: {
+      // msgList is ordered newest first, like Discord.
+      fetch: async ({ limit = 100, before } = {}) => {
+        let list = ch.msgList;
+        if (before) {
+          const idx = list.findIndex((m) => m.id === before);
+          if (idx < 0) return collection([]);
+          list = list.slice(idx + 1);
+        }
+        return collection(list.slice(0, limit));
+      },
       edit: async (mid, payload) => {
         ch.events.push('panel-edit');
         ch.edited.push([mid, payload]);
@@ -79,6 +95,7 @@ function makeChannel(id, opts = {}, flags = {}) {
       ch.parentId = parent;
     },
     delete: async () => {
+      if (flags.failDelete) throw Object.assign(new Error('Missing Permissions'), { code: 50013 });
       ch.deleted = true;
     },
   };
@@ -149,6 +166,7 @@ function world({ failCreate = false, failSend = false, failHideFor = null, failA
     id: G,
     roles: { everyone: { id: G } },
     channels: { cache: new Map() },
+    members: { fetch: async (id) => ({ id, displayName: `Name ${id}` }) },
   };
   const addChannel = (id, opts = {}, flags = {}) => {
     const ch = makeChannel(id, opts, { failHideFor, failAddMember, failRemoveMember, failArchive, failTagEdit, ...flags });
@@ -265,6 +283,11 @@ describe('ticket service', () => {
     assert.equal(tickets.KINDS.support.staffLabel, 'Nhân viên hỗ trợ');
     assert.equal(tickets.FORUM_NAME, 'TICKET HỖ TRỢ');
     assert.deepEqual(tickets.FORUM_TAGS, ['Nhận Thưởng', 'Tặng Quà']);
+    assert.equal(tickets.ARCHIVE_FORUM_NAME, 'LƯU TRỮ TICKET');
+    assert.equal(tickets.archivePostName('reward', 8, 'Huy Pham'), 'archive-nhan-thuong-0008 - Huy Pham');
+    assert.equal(tickets.archivePostName('sponsor', 3, '  Huy   Pham '), 'archive-tai-tro-0003 - Huy Pham');
+    assert.equal(tickets.archivePostName('support', 1, ''), 'archive-ho-tro-0001 - Thành viên');
+    assert.equal(tickets.archivePostName('reward', 8, 'x'.repeat(200)).length, 100);
     assert.equal(tickets.tagOf('reward'), 'Nhận Thưởng');
     assert.equal(tickets.tagOf('sponsor'), 'Tặng Quà');
     assert.equal(tickets.tagOf('support'), null);
@@ -401,6 +424,64 @@ describe('ticket UI', () => {
     assert.match(closed.text, /Thread trao đổi: <#thread-1>/);
     assert.match(closed.text, /Bài post được giữ lại trong kênh TICKET HỖ TRỢ/);
     assert.equal(closed.buttons.length, 0);
+    const archived = assertV2Message(buildTicketForumRecord({ ...t, status: 'closed', closedAt: new Date('2026-12-30T10:10:00Z'), closedBy: STAFF, channelId: 'thread-1' }, { archivePostId: 'post-9' }));
+    assert.match(archived.text, /Hội thoại lưu trữ: <#post-9>/);
+    assert.ok(!archived.text.includes('<#thread-1>'), 'the deleted thread is no longer linked');
+  });
+
+  it('the archive post: header facts, whole conversation, anonymous staff replies verbatim, attachments re-uploaded, packed under 2000 chars', () => {
+    const t = {
+      id: '0123456789abcdef01234567',
+      no: 8,
+      kind: 'sponsor',
+      status: 'closed',
+      creatorId: CREATOR,
+      createdAt: new Date('2026-12-30T10:00:00Z'),
+      confirmedAt: new Date('2026-12-30T10:05:00Z'),
+      amountVnd: 250000,
+      closedAt: new Date('2026-12-30T10:10:00Z'),
+      closedBy: STAFF,
+      messageId: 'msg-panel',
+      channelId: 'thread-1',
+    };
+    const msgs = [
+      { id: 'm1', type: 0, createdTimestamp: 1767000050000, content: 'ID game: A1', author: { id: CREATOR, username: 'u' }, member: { displayName: 'Huy Pham' }, attachments: new Map([['att1', { url: 'https://cdn.example/a.png', name: 'a.png' }]]) },
+      { id: 'msg-panel', type: 0, createdTimestamp: 1767000000000, content: 'panel message', author: { id: BOT } },
+      { id: 'm2', type: 0, createdTimestamp: 1767000100000, content: '🎁 **Nhân viên tiếp nhận tài trợ:**\nĐã nhận 250.000 VND', author: { id: BOT } },
+      { id: 'm3', type: 6, createdTimestamp: 1767000110000, content: 'pinned', author: { id: BOT } },
+      { id: 'm4', type: 0, createdTimestamp: 1767000200000, content: 'Cảm ơn', author: { id: CREATOR }, member: { displayName: 'Huy Pham' } },
+    ];
+    const { chunks } = buildTicketArchive(t, msgs, { botId: BOT });
+    assert.equal(chunks.length, 1);
+    const md = chunks[0].content;
+    assert.match(md, /## 🤝 archive-tai-tro-0008 · Tài trợ/);
+    assert.ok(md.includes(`Chủ ticket: <@${CREATOR}>`));
+    assert.match(md, /Đã tài trợ: 250\.000 VND/);
+    assert.match(md, new RegExp(`Đóng lúc: .* bởi <@${STAFF}>`));
+    assert.match(md, /\*\*💬 Hội thoại\*\*/);
+    assert.match(md, /\*\*Huy Pham\*\*: ID game: A1/);
+    assert.match(md, /📎 \[a\.png\]\(https:\/\/cdn\.example\/a\.png\)/);
+    assert.match(md, /🎁 \*\*Nhân viên tiếp nhận tài trợ:\*\*\nĐã nhận 250\.000 VND/);
+    assert.match(md, /\*\*Huy Pham\*\*: Cảm ơn/);
+    assert.ok(!md.includes('panel message'), 'the control panel message is skipped');
+    assert.ok(!md.includes('pinned'), 'system messages are skipped');
+    assert.ok(md.indexOf('ID game: A1') < md.indexOf('Đã nhận 250.000 VND'), 'messages are oldest first');
+    assert.deepEqual(chunks[0].files, [{ attachment: 'https://cdn.example/a.png', name: 'a.png' }]);
+
+    const empty = buildTicketArchive(t, []).chunks;
+    assert.equal(empty.length, 1);
+    assert.match(empty[0].content, /Không có tin nhắn nào trong thread/);
+
+    const many = Array.from({ length: 60 }, (_, i) => ({ id: `x${i}`, type: 0, createdTimestamp: 1767000000000 + i, content: `${i} ${'a'.repeat(100)}`, author: { id: CREATOR }, member: { displayName: 'Huy Pham' } }));
+    const multi = buildTicketArchive(t, many).chunks;
+    assert.ok(multi.length > 1);
+    for (const c of multi) {
+      assert.ok(c.content.length <= 2000);
+      assert.ok(c.content.length > 0);
+    }
+    const long = buildTicketArchive(t, [{ id: 'long', type: 0, createdTimestamp: 1767000000000, content: 'z'.repeat(4500), author: { id: CREATOR }, member: { displayName: 'Huy' } }]).chunks;
+    assert.ok(long.length >= 3);
+    for (const c of long) assert.ok(c.content.length <= 2000);
   });
 
   it('the anonymous reply modal is valid and names no manager', () => {
@@ -455,7 +536,7 @@ describe('ticket UI', () => {
 // ---------- /setup screens + handler ----------
 
 describe('ticket setup in /setup', () => {
-  it('the 🧩 feature screen offers 🎁 Cấu hình ticket only while the feature is on; the ticket screen has 3 rows (thread + forum post)', () => {
+  it('the 🧩 feature screen offers 🎁 Cấu hình ticket only while the feature is on; the ticket screen has 4 rows (thread + forum post + archive forum)', () => {
     const off = assertMessage(buildSetupView({ ...CFG(), features: { ...NEW_GUILD_DEFAULTS, tickets: false } }, null, { view: 'feat' }));
     assert.ok(!off.customIds.has('setup:tkview'));
     const on = assertMessage(buildSetupView(CFG(), null, { view: 'feat' }));
@@ -466,6 +547,7 @@ describe('ticket setup in /setup', () => {
         announceChannelId: 'c-ann',
         ticketChannelId: 'c-panel',
         ticketForumChannelId: 'c-forum',
+        ticketArchiveForumChannelId: 'c-archive',
         ticketArchiveCategoryId: 'cat-arch',
         ticketStaffRoleIds: ['r-staff'],
         adminRoleIds: ['r-admin'],
@@ -474,12 +556,14 @@ describe('ticket setup in /setup', () => {
       { view: 'ticket' }
     );
     const { rows } = assertMessage(v);
-    assert.equal(rows.length, 3);
+    assert.equal(rows.length, 4);
     assert.deepEqual(rows.slice(0, 2).map((r) => r.components[0].custom_id), ['setup:tkchan', 'setup:tkroles']);
     assert.equal(rows[1].components[0].max_values, 10);
-    assert.deepEqual(rows[2].components.map((c) => c.custom_id), ['setup:tkpost', 'setup:tkforum', 'setup:tknotice', 'setup:tkname', 'setup:tkback']);
+    assert.deepEqual(rows[2].components.map((c) => c.custom_id), ['setup:tkpost', 'setup:tkforum', 'setup:tknotice', 'setup:tkname']);
+    assert.deepEqual(rows[3].components.map((c) => c.custom_id), ['setup:tkarchive', 'setup:tkback']);
     assert.match(v.content, /<#c-panel>/);
     assert.match(v.content, /<#c-forum>/);
+    assert.match(v.content, /<#c-archive>/);
     assert.match(v.content, /<@&r-staff>/);
     assert.match(v.content, /<@&r-admin>/);
     assert.match(v.content, /ghi chú/);
@@ -494,6 +578,7 @@ describe('ticket setup in /setup', () => {
     assert.match(fallback.content, /dùng kênh thông báo/);
     assert.match(fallback.content, /dùng kênh thông báo chung/);
     assert.match(fallback.content, /Kênh TICKET HỖ TRỢ: _chưa có_/);
+    assert.match(fallback.content, /Kênh lưu trữ ticket: _chưa có_/);
     assert.ok(!fallback.content.includes('Nhóm kênh'));
 
     const notice = buildSetupView({ ...CFG(), ticketNoticeChannelId: 'c-notice' }, null, { view: 'ticketNotice' });
@@ -804,6 +889,110 @@ describe('ticket setup in /setup', () => {
     assert.match(carry.view.content, /Không tạo được kênh forum TICKET HỖ TRỢ/);
     assert.match(carry.view.content, /Quản lý kênh/);
     assert.equal((await guildConfigService.getConfig(G, { fresh: true })).ticketForumChannelId, null);
+  });
+
+  it('🗂 Kênh lưu trữ ticket creates the staff-only LƯU TRỮ TICKET forum (no tags), saves it, then adopts a matching existing one', async () => {
+    await seed();
+    const w = world();
+    w.addChannel('c-announce');
+    const createdOpts = [];
+    const guild = {
+      id: G,
+      roles: { everyone: { id: G } },
+      channels: {
+        cache: w.guild.channels.cache,
+        create: async (opts) => {
+          createdOpts.push(opts);
+          return w.addChannel('c-new', { name: opts.name, type: opts.type, availableTags: opts.availableTags });
+        },
+      },
+    };
+    const carry = { view: null };
+    const i = {
+      customId: 'setup:tkarchive',
+      guild,
+      guildId: G,
+      client: w.client,
+      user: { id: 'a1' },
+      member: { roles: [], permissions: MANAGE },
+      memberPermissions: MANAGE,
+      values: [],
+      deferUpdate: async () => {},
+      editReply: async (o) => {
+        carry.view = o;
+      },
+      followUp: async () => {},
+    };
+    const realSetup = require('../src/bot/interactions/setup').handle;
+    await realSetup(i, ['setup', 'tkarchive']);
+    assert.equal(createdOpts.length, 1);
+    const opts = createdOpts[0];
+    assert.equal(opts.name, 'LƯU TRỮ TICKET');
+    assert.equal(opts.type, ChannelType.GuildForum);
+    assert.equal(opts.availableTags, undefined, 'the archive forum needs no tags');
+    const everyone = opts.permissionOverwrites.find((o) => o.id === G);
+    assert.deepEqual(everyone.deny, [PermissionFlagsBits.ViewChannel]);
+    for (const rid of ['r-staff', 'r-admin']) {
+      const o = opts.permissionOverwrites.find((x) => x.id === rid);
+      assert.ok(o.allow.includes(PermissionFlagsBits.ViewChannel) && o.allow.includes(PermissionFlagsBits.ManageThreads));
+    }
+    assert.ok(opts.permissionOverwrites.find((o) => o.id === BOT).allow.includes(PermissionFlagsBits.ManageChannels));
+    let saved = await guildConfigService.getConfig(G, { fresh: true });
+    assert.equal(saved.ticketArchiveForumChannelId, 'c-new');
+    assert.equal(saved.ticketForumChannelId, null, 'the record forum setting is untouched');
+    assert.match(carry.view.content, /Đã tạo kênh forum \*\*LƯU TRỮ TICKET\*\*/);
+    assert.match(carry.view.content, /<#c-new>/);
+    assert.match(carry.view.content, /Đã cấp quyền xem kênh LƯU TRỮ TICKET/);
+    assert.ok(assertMessage(carry.view).customIds.has('setup:tkarchive'));
+
+    await realSetup(i, ['setup', 'tkarchive']);
+    assert.equal(createdOpts.length, 1, 'a second press adopts the saved archive forum');
+    assert.match(carry.view.content, /Dùng kênh forum \*\*LƯU TRỮ TICKET\*\*/);
+    saved = await guildConfigService.getConfig(G, { fresh: true });
+    assert.equal(saved.ticketArchiveForumChannelId, 'c-new');
+    assert.equal(w.channels.get('c-new').edits.length, 0, 'no tag edit on the archive forum');
+  });
+
+  it('🗂 adopts an existing hyphenated LƯU TRỮ TICKET forum and explains the missing Manage Channels permission', async () => {
+    await seed();
+    const w = world();
+    w.addChannel('c-old', { name: 'lưu-trữ-ticket', type: ChannelType.GuildForum });
+    const make = (worldObj, create) => {
+      const carry = { view: null };
+      const guild = { id: G, roles: { everyone: { id: G } }, channels: { cache: worldObj.guild.channels.cache, create } };
+      const i = {
+        customId: 'setup:tkarchive',
+        guild,
+        guildId: G,
+        client: worldObj.client,
+        user: { id: 'a1' },
+        member: { roles: [], permissions: MANAGE },
+        memberPermissions: MANAGE,
+        values: [],
+        deferUpdate: async () => {},
+        editReply: async (o) => {
+          carry.view = o;
+        },
+        followUp: async () => {},
+      };
+      return { i, carry };
+    };
+    const realSetup = require('../src/bot/interactions/setup').handle;
+    const adopt = make(w, async () => {
+      throw new Error('should not create a channel');
+    });
+    await realSetup(adopt.i, ['setup', 'tkarchive']);
+    assert.equal((await guildConfigService.getConfig(G, { fresh: true })).ticketArchiveForumChannelId, 'c-old');
+    assert.match(adopt.carry.view.content, /Dùng kênh forum \*\*LƯU TRỮ TICKET\*\*/);
+
+    await seed({ ticketArchiveForumChannelId: null });
+    const fail = make(world(), async () => {
+      throw Object.assign(new Error('Missing Permissions'), { code: 50013 });
+    });
+    await realSetup(fail.i, ['setup', 'tkarchive']);
+    assert.match(fail.carry.view.content, /Không tạo được kênh forum LƯU TRỮ TICKET/);
+    assert.match(fail.carry.view.content, /Quản lý kênh/);
+    assert.equal((await guildConfigService.getConfig(G, { fresh: true })).ticketArchiveForumChannelId, null);
   });
 
   it('📌 Đăng / làm mới bảng ticket also grants staff access to the configured TICKET HỖ TRỢ forum', async () => {
@@ -1548,6 +1737,140 @@ describe('closing a ticket (ticket:close)', () => {
     assert.match(record.text, /Đã tài trợ: 250\.000 VND/);
     assert.match(record.text, /Ticket đã đóng/);
     assert.equal(record.buttons.length, 0);
+  });
+
+  it('closing with LƯU TRỮ TICKET configured copies the conversation into one archive post, updates the record, and deletes the thread', async () => {
+    await seed({ ticketArchiveForumChannelId: 'c-archive' });
+    const w = world();
+    const thread = w.addChannel('chan-ticket', {}, { thread: true });
+    const announce = w.addChannel('c-announce');
+    const record = w.addChannel('rec-1', {}, { thread: true });
+    addForum(w, 'c-archive', []);
+    thread.msgList = [
+      { id: 'm3', type: 0, createdTimestamp: 1767000200000, content: 'Cảm ơn', author: { id: CREATOR }, member: { displayName: 'Huy Pham' } },
+      { id: 'msg-panel', type: 0, createdTimestamp: 1767000000000, content: 'panel message', author: { id: BOT } },
+      { id: 'm2', type: 0, createdTimestamp: 1767000100000, content: '🎁 **Nhân viên ẩn danh:**\nĐã chuyển', author: { id: BOT } },
+      { id: 'm1', type: 0, createdTimestamp: 1767000050000, content: 'ID game: A1', author: { id: CREATOR }, member: { displayName: 'Huy Pham' }, attachments: new Map([['att1', { url: 'https://cdn.example/x.png', name: 'x.png' }]]) },
+    ];
+    const t = await openTicket({ forumPostId: 'rec-1' });
+    const { i, log } = interaction(w, { id: STAFF, roles: ['r-staff'] });
+    await handler.handle(i, ['ticket', 'close', t.id]);
+    const closed = await tickets.get(G, t.id);
+    assert.equal(closed.status, 'closed');
+    assert.equal(w.forumPosts.length, 1);
+    const { channel: post, opts } = w.forumPosts[0];
+    assert.equal(opts.name, 'archive-nhan-thuong-0001 - Name 100000000000000001');
+    assert.equal(opts.autoArchiveDuration, 10080);
+    assert.equal(opts.appliedTags, undefined);
+    assert.match(opts.message.content, /archive-nhan-thuong-0001 · Nhận thưởng/);
+    assert.match(opts.message.content, /\*\*Huy Pham\*\*: ID game: A1/);
+    assert.match(opts.message.content, /📎 \[x\.png\]\(https:\/\/cdn\.example\/x\.png\)/);
+    assert.match(opts.message.content, /Nhân viên ẩn danh:\*\*\nĐã chuyển/);
+    assert.match(opts.message.content, /\*\*Huy Pham\*\*: Cảm ơn/);
+    assert.ok(!opts.message.content.includes('panel message'));
+    assert.deepEqual(opts.message.allowedMentions, { parse: [] });
+    assert.deepEqual(opts.message.files, [{ attachment: 'https://cdn.example/x.png', name: 'x.png' }]);
+    assert.equal(post.sent.length, 0, 'a short conversation fits in the starter message');
+    assert.equal(thread.deleted, true, 'the thread is removed from the ticket channel');
+    assert.deepEqual(thread.edits, [], 'no in-place lock / archive needed');
+    assert.deepEqual(thread.memberRemoves, [CREATOR], 'the creator is still removed first');
+    assert.equal(record.edited.length, 2, 'the record post is updated on close and again with the archive link');
+    const recordCard = assertV2Message(record.edited.at(-1)[1]);
+    assert.match(recordCard.text, new RegExp(`Hội thoại lưu trữ: <#${post.id}>`));
+    assert.ok(!recordCard.text.includes('<#chan-ticket>'), 'the deleted thread is no longer linked');
+    assert.equal(log.follows.length, 1);
+    assert.equal(log.follows[0].flags, 64);
+    assert.match(log.follows[0].content, /Đã đóng ticket #0001 và lưu hội thoại vào kênh LƯU TRỮ TICKET/);
+    assert.equal(announce.sent.length, 1);
+  });
+
+  it('a long conversation is archived across several messages of the same archive post', async () => {
+    await seed({ ticketArchiveForumChannelId: 'c-archive' });
+    const w = world();
+    const thread = w.addChannel('chan-ticket', {}, { thread: true });
+    w.addChannel('c-announce');
+    addForum(w, 'c-archive', []);
+    thread.msgList = Array.from({ length: 6 }, (_, n) => ({ id: `m${n}`, type: 0, createdTimestamp: 1767000000000 + n * 1000, content: `tin ${n} ${'x'.repeat(900)}`, author: { id: CREATOR }, member: { displayName: 'Huy Pham' } }));
+    const t = await openTicket();
+    const { i } = interaction(w, { id: STAFF, roles: ['r-staff'] });
+    await handler.handle(i, ['ticket', 'close', t.id]);
+    const { channel: post, opts } = w.forumPosts[0];
+    assert.ok(opts.message.content.length <= 2000);
+    assert.ok(post.sent.length >= 2, 'the rest of the conversation is sent as follow-up messages in the post');
+    for (const s of post.sent) {
+      assert.ok(s.content.length <= 2000);
+      assert.deepEqual(s.allowedMentions, { parse: [] });
+    }
+    const all = [opts.message.content, ...post.sent.map((s) => s.content)].join('\n');
+    for (let n = 0; n < 6; n++) assert.match(all, new RegExp(`\\*\\*Huy Pham\\*\\*: tin ${n} `));
+    assert.equal(thread.deleted, true);
+  });
+
+  it('if the LƯU TRỮ TICKET forum is missing or the archive post cannot be created, the thread is archived in place with a warning', async () => {
+    await seed({ ticketArchiveForumChannelId: 'c-archive' });
+    const w = world();
+    const thread = w.addChannel('chan-ticket', {}, { thread: true });
+    w.addChannel('c-announce');
+    const t = await openTicket();
+    const { i, log } = interaction(w, { id: STAFF, roles: ['r-staff'] });
+    await handler.handle(i, ['ticket', 'close', t.id]);
+    assert.equal(thread.deleted, false);
+    assert.equal(thread.archived, true);
+    assert.equal(thread.locked, true);
+    assert.equal(log.follows.length, 1);
+    assert.match(log.follows[0].content, /Không tìm thấy kênh forum LƯU TRỮ TICKET/);
+
+    const w2 = world();
+    const thread2 = w2.addChannel('chan-ticket', {}, { thread: true });
+    w2.addChannel('c-announce');
+    addForum(w2, 'c-archive', []);
+    w2.state.failForumCreate = true;
+    await seed({ ticketArchiveForumChannelId: 'c-archive' });
+    const t2 = await openTicket({ creator: CREATOR2 });
+    const second = interaction(w2, { id: STAFF, roles: ['r-staff'] });
+    await handler.handle(second.i, ['ticket', 'close', t2.id]);
+    assert.equal(thread2.deleted, false);
+    assert.equal(thread2.archived, true);
+    assert.equal(second.log.follows.length, 1);
+    assert.match(second.log.follows[0].content, /Không lưu được hội thoại vào kênh LƯU TRỮ TICKET/);
+  });
+
+  it('if the archive post is created but deleting the thread fails, the archive stays and staff are warned', async () => {
+    await seed({ ticketArchiveForumChannelId: 'c-archive' });
+    const w = world();
+    const thread = w.addChannel('chan-ticket', {}, { thread: true, failDelete: true });
+    w.addChannel('c-announce');
+    const record = w.addChannel('rec-1', {}, { thread: true });
+    addForum(w, 'c-archive', []);
+    const t = await openTicket({ forumPostId: 'rec-1' });
+    const { i, log } = interaction(w, { id: STAFF, roles: ['r-staff'] });
+    await handler.handle(i, ['ticket', 'close', t.id]);
+    assert.equal(w.forumPosts.length, 1);
+    const { channel: post } = w.forumPosts[0];
+    assert.equal(thread.deleted, false);
+    assert.equal(thread.archived, true, 'the thread falls back to being archived in place');
+    assert.equal(log.follows.length, 1);
+    assert.match(log.follows[0].content, /Đã lưu hội thoại vào kênh LƯU TRỮ TICKET nhưng không xoá được thread ticket/);
+    const recordCard = assertV2Message(record.edited.at(-1)[1]);
+    assert.match(recordCard.text, new RegExp(`Hội thoại lưu trữ: <#${post.id}>`));
+  });
+
+  it('closing a sponsor ticket via the modal also archives the conversation when LƯU TRỮ TICKET is configured', async () => {
+    await seed({ ticketArchiveForumChannelId: 'c-archive' });
+    const w = world();
+    const thread = w.addChannel('chan-ticket', {}, { thread: true });
+    w.addChannel('c-announce');
+    addForum(w, 'c-archive', []);
+    const t = await openTicket({ kind: 'sponsor' });
+    const fields = { getTextInputValue: (id) => (id === 'amount' ? '250000' : '') };
+    const submit = interaction(w, { id: STAFF, roles: ['r-staff'], fields });
+    await handler.handle(submit.i, ['ticket', 'closeModal', t.id]);
+    assert.equal((await tickets.get(G, t.id)).amountVnd, 250000);
+    assert.equal(w.forumPosts.length, 1);
+    assert.equal(w.forumPosts[0].opts.name, 'archive-tai-tro-0001 - Name 100000000000000001');
+    assert.match(w.forumPosts[0].opts.message.content, /Đã tài trợ: 250\.000 VND/);
+    assert.equal(thread.deleted, true);
+    assert.match(submit.log.edits.at(-1).content, /Đã đóng ticket #0001, lưu hội thoại vào kênh LƯU TRỮ TICKET và đã gửi thông báo/);
   });
 
   it('sponsor close rejects a non-staff submit and an invalid amount without closing', async () => {

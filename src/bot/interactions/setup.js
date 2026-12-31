@@ -1,7 +1,7 @@
 const { PermissionFlagsBits, ChannelType, OverwriteType } = require('discord.js');
 const { getOrCreateConfig, updateConfig, isOn } = require('../../services/guildConfigService');
 const { FEATURES, FEATURE_KEYS, featuresOf } = require('../../services/features');
-const { FORUM_NAME, FORUM_TAGS, staffRoleIds } = require('../../services/ticketService');
+const { FORUM_NAME, ARCHIVE_FORUM_NAME, FORUM_TAGS, staffRoleIds } = require('../../services/ticketService');
 const warService = require('../../services/warService');
 const { isAdmin } = require('../permissions');
 const { buildSetupView } = require('../ui/panel');
@@ -50,14 +50,14 @@ function ticketHealth(guild) {
   const missing = threadPerms.filter(([flag]) => !has(flag)).map(([, label]) => `**${label}**`);
   return [
     missing.length
-      ? { ok: false, text: `Bot thiếu quyền ${missing.join(', ')}: không tạo / đóng / lưu trữ thread ticket hoặc đăng bài post TICKET HỖ TRỢ được.` }
+      ? { ok: false, text: `Bot thiếu quyền ${missing.join(', ')}: không tạo / đóng / lưu trữ thread ticket được.` }
       : { ok: true, text: 'Bot có quyền Tạo thread riêng tư, Tạo bài post (forum), Gửi tin nhắn trong thread, Quản lý thread.' },
     has(PermissionFlagsBits.ManageChannels)
       ? { ok: true, text: 'Bot có quyền Quản lý kênh: tự tạo kênh forum TICKET HỖ TRỢ + 2 tag Nhận Thưởng, Tặng Quà được.' }
-      : { ok: false, text: 'Bot thiếu quyền **Quản lý kênh**: không tự tạo kênh forum TICKET HỖ TRỢ được — tạo tay kênh forum tên TICKET HỖ TRỢ (2 tag Nhận Thưởng, Tặng Quà) rồi bấm 📰 Kênh TICKET HỖ TRỢ.' },
+      : { ok: false, text: 'Bot thiếu quyền **Quản lý kênh**: tạo tay kênh forum TICKET HỖ TRỢ (2 tag Nhận Thưởng, Tặng Quà) rồi bấm 📰 Kênh TICKET HỖ TRỢ.' },
     has(PermissionFlagsBits.ManageRoles)
       ? { ok: true, text: 'Bot có quyền Quản lý role: tự cấp quyền Quản lý thread cho role nhân viên ở kênh đặt bảng ticket và kênh TICKET HỖ TRỢ được.' }
-      : { ok: false, text: 'Bot thiếu quyền **Quản lý role** (Manage Roles): cấp tay Xem kênh, Gửi tin nhắn trong thread, Quản lý thread cho role nhân viên / quản lý ở kênh đặt bảng ticket và kênh TICKET HỖ TRỢ.' },
+      : { ok: false, text: 'Bot thiếu quyền **Quản lý role** (Manage Roles): cấp tay Xem kênh, Gửi tin nhắn trong thread, Quản lý thread cho role nhân viên / quản lý.' },
   ];
 }
 
@@ -213,6 +213,11 @@ async function handle(interaction, parts) {
     case 'tkforum':
       view = 'ticket';
       note = await ensureTicketForum(interaction, config);
+      config = await getOrCreateConfig(interaction.guildId);
+      break;
+    case 'tkarchive':
+      view = 'ticket';
+      note = await ensureTicketArchiveForum(interaction, config);
       config = await getOrCreateConfig(interaction.guildId);
       break;
     case 'tknameModal': {
@@ -516,11 +521,12 @@ async function postTicketPanel(interaction, config) {
 
 const normForumName = (name) => String(name || '').trim().toLocaleLowerCase('vi').replace(/[\s\-_]+/g, ' ');
 
-// Creates (or adopts) the staff-only forum channel "TICKET HỖ TRỢ" with the Nhận Thưởng / Tặng Quà tags and saves its
-// id: every ticket posts its record there (title "0008 - <creator>"). @everyone is denied View, so creators never see it.
-async function ensureTicketForum(interaction, config) {
+// Creates (or adopts) a staff-only forum channel (TICKET HỖ TRỢ, LƯU TRỮ TICKET) with the given tags and saves its id
+// under spec.savedKey. @everyone is denied View, so ticket creators never see it.
+async function ensureStaffForumChannel(interaction, config, spec) {
+  const { savedKey, name, tags = [], logAction, noGuild, createFailed, createdText, adoptedText, grantedText } = spec;
   const guild = interaction.guild;
-  if (!guild || !guild.channels) return '❌ Không tìm thấy server để tạo kênh TICKET HỖ TRỢ.';
+  if (!guild || !guild.channels) return noGuild;
   const listChannels = async () => {
     if (typeof guild.channels.fetch === 'function') {
       try {
@@ -535,18 +541,18 @@ async function ensureTicketForum(interaction, config) {
     const all = await listChannels();
     if (!all || typeof all.values !== 'function') return null;
     for (const ch of all.values()) {
-      if (ch && ch.type === ChannelType.GuildForum && normForumName(ch.name) === normForumName(FORUM_NAME)) return ch;
+      if (ch && ch.type === ChannelType.GuildForum && normForumName(ch.name) === normForumName(name)) return ch;
     }
     return null;
   };
   let forum = null;
   let created = false;
-  if (config.ticketForumChannelId) {
+  if (config[savedKey]) {
     try {
-      const found = await interaction.client.channels.fetch(config.ticketForumChannelId);
+      const found = await interaction.client.channels.fetch(config[savedKey]);
       if (found && found.type === ChannelType.GuildForum) forum = found;
     } catch (err) {
-      console.error('[setup] stored ticket forum:', err.message);
+      console.error(`[setup] stored ${logAction} forum:`, err.message);
     }
   }
   if (!forum) forum = await byName();
@@ -571,32 +577,60 @@ async function ensureTicketForum(interaction, config) {
       const botId = interaction.client.user && interaction.client.user.id;
       if (botId) overwrites.push({ id: botId, allow: BOT_FORUM_ALLOW, type: OverwriteType.Member });
       const opts = {
-        name: FORUM_NAME,
+        name,
         type: ChannelType.GuildForum,
-        availableTags: FORUM_TAGS.map((name) => ({ name })),
         permissionOverwrites: overwrites,
       };
+      if (tags.length) opts.availableTags = tags.map((tag) => ({ name: tag }));
       if (parent) opts.parent = parent;
       forum = await guild.channels.create(opts);
       created = true;
     } catch (err) {
-      console.error('[setup] create ticket forum:', err.message);
-      logEvent('setup', 'ticket_forum', { ...ixCtx(interaction), action: 'error', err });
-      return '❌ Không tạo được kênh forum TICKET HỖ TRỢ. Hãy kiểm tra quyền **Quản lý kênh** của bot, hoặc tạo tay kênh forum tên **TICKET HỖ TRỢ** (2 tag Nhận Thưởng, Tặng Quà) rồi bấm lại nút 📰 Kênh TICKET HỖ TRỢ.';
+      console.error(`[setup] create ${logAction} forum:`, err.message);
+      logEvent('setup', logAction, { ...ixCtx(interaction), action: 'error', err });
+      return createFailed;
     }
   }
-  config = await updateConfig(interaction.guildId, { ticketForumChannelId: forum.id });
-  const tags = await ensureForumTags(forum, FORUM_TAGS);
+  config = await updateConfig(interaction.guildId, { [savedKey]: forum.id });
+  const tagRes = await ensureForumTags(forum, tags);
   const access = await ensureStaffThreadAccess(interaction.client, guild, config, forum);
-  logEvent('setup', 'ticket_forum', { ...ixCtx(interaction), action: created ? 'created' : 'adopted', channel: forum.id, granted: access.granted.length || undefined });
-  const lines = [
-    created
-      ? `✅ Đã tạo kênh forum **${FORUM_NAME}** (<#${forum.id}>) với 2 tag Nhận Thưởng, Tặng Quà — chỉ role nhân viên / role quản lý + bot xem được (người tạo ticket không thấy).`
-      : `✅ Dùng kênh forum **${FORUM_NAME}** (<#${forum.id}>) — đã kiểm tra 2 tag Nhận Thưởng, Tặng Quà.`,
-  ];
-  if (access.granted.length) lines.push('✅ Đã cấp quyền xem kênh TICKET HỖ TRỢ cho role nhân viên / role quản lý.');
-  for (const w of [...tags.warnings, ...access.warnings]) lines.push(`⚠️ ${w}`);
+  logEvent('setup', logAction, { ...ixCtx(interaction), action: created ? 'created' : 'adopted', channel: forum.id, granted: access.granted.length || undefined });
+  const lines = [created ? createdText(forum.id) : adoptedText(forum.id)];
+  if (access.granted.length) lines.push(grantedText);
+  for (const w of [...tagRes.warnings, ...access.warnings]) lines.push(`⚠️ ${w}`);
   return lines.join('\n');
+}
+
+// The staff-only forum "TICKET HỖ TRỢ" with the Nhận Thưởng / Tặng Quà tags: every ticket posts its record there
+// (title "0008 - <creator>").
+function ensureTicketForum(interaction, config) {
+  return ensureStaffForumChannel(interaction, config, {
+    savedKey: 'ticketForumChannelId',
+    name: FORUM_NAME,
+    tags: FORUM_TAGS,
+    logAction: 'ticket_forum',
+    noGuild: `❌ Không tìm thấy server để tạo kênh ${FORUM_NAME}.`,
+    createFailed: `❌ Không tạo được kênh forum ${FORUM_NAME}. Hãy kiểm tra quyền **Quản lý kênh** của bot, hoặc tạo tay kênh forum tên **${FORUM_NAME}** (2 tag Nhận Thưởng, Tặng Quà) rồi bấm lại nút 📰 Kênh TICKET HỖ TRỢ.`,
+    createdText: (id) => `✅ Đã tạo kênh forum **${FORUM_NAME}** (<#${id}>) với 2 tag Nhận Thưởng, Tặng Quà — chỉ role nhân viên / role quản lý + bot xem được (người tạo ticket không thấy).`,
+    adoptedText: (id) => `✅ Dùng kênh forum **${FORUM_NAME}** (<#${id}>) — đã kiểm tra 2 tag Nhận Thưởng, Tặng Quà.`,
+    grantedText: `✅ Đã cấp quyền xem kênh ${FORUM_NAME} cho role nhân viên / role quản lý.`,
+  });
+}
+
+// The staff-only forum "LƯU TRỮ TICKET": closed tickets' conversations are copied here as one post per ticket before
+// the thread is deleted from the ticket channel.
+function ensureTicketArchiveForum(interaction, config) {
+  return ensureStaffForumChannel(interaction, config, {
+    savedKey: 'ticketArchiveForumChannelId',
+    name: ARCHIVE_FORUM_NAME,
+    tags: [],
+    logAction: 'ticket_archive_forum',
+    noGuild: `❌ Không tìm thấy server để tạo kênh ${ARCHIVE_FORUM_NAME}.`,
+    createFailed: `❌ Không tạo được kênh forum ${ARCHIVE_FORUM_NAME}. Hãy kiểm tra quyền **Quản lý kênh** của bot, hoặc tạo tay kênh forum tên **${ARCHIVE_FORUM_NAME}** rồi bấm lại nút 🗂 Kênh lưu trữ ticket.`,
+    createdText: (id) => `✅ Đã tạo kênh forum **${ARCHIVE_FORUM_NAME}** (<#${id}>) — chỉ role nhân viên / role quản lý + bot xem được (người tạo ticket không thấy). Ticket đóng sẽ được lưu hội thoại vào đây rồi xoá thread khỏi kênh đặt bảng ticket.`,
+    adoptedText: (id) => `✅ Dùng kênh forum **${ARCHIVE_FORUM_NAME}** (<#${id}>). Ticket đóng sẽ được lưu hội thoại vào đây rồi xoá thread khỏi kênh đặt bảng ticket.`,
+    grantedText: `✅ Đã cấp quyền xem kênh ${ARCHIVE_FORUM_NAME} cho role nhân viên / role quản lý.`,
+  });
 }
 
 // Edits the stored dashboard when it still exists, else posts a new one (and stores its ids).

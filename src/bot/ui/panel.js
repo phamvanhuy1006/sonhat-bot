@@ -415,10 +415,13 @@ function buildTicketSetupView(config, note, ctx = {}) {
     ? channelLine('Kênh đặt bảng ticket', config.ticketChannelId, ctx.guild)
     : config.announceChannelId
       ? `⚪ Kênh đặt bảng ticket: _dùng kênh thông báo_ (<#${config.announceChannelId}>)`
-      : '⚠️ Kênh đặt bảng ticket: _chưa chọn_ (chọn kênh hoặc chọn kênh thông báo ở màn chính)';
+      : '⚠️ Kênh đặt bảng ticket: _chưa chọn_ (chọn kênh ở màn chính)';
   const forumLine = config.ticketForumChannelId
     ? channelLine('Kênh TICKET HỖ TRỢ (forum)', config.ticketForumChannelId, ctx.guild)
-    : '⚠️ Kênh TICKET HỖ TRỢ: _chưa có_ — bấm 📰 Kênh TICKET HỖ TRỢ để bot tạo kênh forum TICKET HỖ TRỢ (tag Nhận Thưởng, Tặng Quà)';
+    : '⚠️ Kênh TICKET HỖ TRỢ: _chưa có_ — bấm 📰 Kênh TICKET HỖ TRỢ để bot tạo (tag Nhận Thưởng, Tặng Quà)';
+  const archiveLine = config.ticketArchiveForumChannelId
+    ? channelLine('Kênh lưu trữ ticket (forum)', config.ticketArchiveForumChannelId, ctx.guild)
+    : '⚪ Kênh lưu trữ ticket: _chưa có_ — ticket đóng vẫn lưu trữ tại chỗ; bấm 🗂 Kênh lưu trữ ticket để tạo kênh forum LƯU TRỮ TICKET.';
   const noticeLine = config.ticketNoticeChannelId
     ? channelLine('Kênh thông báo ticket', config.ticketNoticeChannelId, ctx.guild)
     : config.announceChannelId
@@ -429,17 +432,18 @@ function buildTicketSetupView(config, note, ctx = {}) {
     : `_mặc định_ (Nhận thưởng: "${KINDS.reward.staffLabel}", Hỗ trợ: "${KINDS.support.staffLabel}", Tài trợ: "${KINDS.sponsor.staffLabel}")`;
   const lines = [
     '**🎁 Ticket nhận thưởng**',
-    'Bấm nút ở bảng công khai → bot tạo thread riêng tư trong kênh đặt bảng ticket (người tạo + role nhân viên/quản lý + bot xem được) và 1 bài post trong kênh forum TICKET HỖ TRỢ (chỉ nhân viên/quản lý xem).',
-    'Người tạo gửi ID game + tên nhân vật (ING) + yêu cầu trong thread; nhân viên trả lời ẩn danh rồi đóng ticket.',
-    'Bài post TICKET HỖ TRỢ: tiêu đề "số thứ tự - tên chủ ticket" (vd `0008 - Huy Pham`), tag Nhận Thưởng (nhận thưởng), Tặng Quà (tài trợ), không tag (hỗ trợ).',
-    'Đóng ticket: gỡ người tạo khỏi thread, đổi tên `archive-…`, khoá + lưu trữ; bài post TICKET HỖ TRỢ cập nhật trạng thái và giữ lại để tra cứu. Kênh thông báo nhận tin "đã nhận xong…".',
+    'Bấm nút ở bảng công khai → bot tạo thread riêng tư trong kênh đặt bảng ticket (người tạo + nhân viên/quản lý + bot) và 1 bài post trong kênh forum TICKET HỖ TRỢ (chỉ nhân viên/quản lý xem).',
+    'Người tạo gửi ID game + tên nhân vật (ING) + yêu cầu trong thread; nhân viên trả lời ẩn danh rồi đóng.',
+    'Bài post TICKET HỖ TRỢ: tiêu đề "số thứ tự - tên chủ ticket" (vd `0008 - Huy Pham`), tag Nhận Thưởng (nhận thưởng), Tặng Quà (tài trợ).',
+    'Đóng ticket: gỡ người tạo khỏi thread, đổi tên `archive-…`; có kênh lưu trữ thì copy hội thoại thành 1 bài post rồi xoá thread, không thì khoá + lưu trữ tại chỗ. Bài post TICKET HỖ TRỢ cập nhật trạng thái. Kênh thông báo nhận tin "đã nhận xong…".',
     panelLine,
     forumLine,
+    archiveLine,
     noticeLine,
     `✅ Role nhân viên ticket: ${staffIds.length ? staffIds.map((id) => `<@&${id}>`).join(' ') : '_chưa chọn_'}`,
-    `✅ Role quản lý (luôn xử lý được ticket): ${config.adminRoleIds.length ? config.adminRoleIds.map((id) => `<@&${id}>`).join(' ') : '_chỉ người có quyền Quản lý máy chủ_'}`,
+    `✅ Role quản lý: ${config.adminRoleIds.length ? config.adminRoleIds.map((id) => `<@&${id}>`).join(' ') : '_người có quyền Quản lý máy chủ_'}`,
     `✏️ Tên nhân viên ẩn danh: ${staffName}`,
-    '-# 📌 tự cấp quyền Xem kênh + Gửi tin nhắn trong thread + Quản lý thread cho role nhân viên / quản lý ở kênh đặt bảng ticket (bot cần Quản lý role). 📰 tạo / chọn kênh forum TICKET HỖ TRỢ + 2 tag (bot cần Quản lý kênh).',
+    '-# 📌 tự cấp quyền Xem kênh, Gửi tin nhắn trong thread, Quản lý thread cho role nhân viên / quản lý ở kênh đặt bảng ticket (bot cần Quản lý role). 📰 / 🗂 kênh forum TICKET HỖ TRỢ + LƯU TRỮ TICKET (bot cần Quản lý kênh).',
   ];
   if (ctx.health && ctx.health.length) {
     lines.push('', '**Kiểm tra**', ...ctx.health.map((h) => (/^(-#|ℹ️)/.test(h.text) ? h.text : `${h.ok ? '✅' : '⚠️'} ${h.text}`)));
@@ -455,7 +459,10 @@ function buildTicketSetupView(config, note, ctx = {}) {
         button('setup:tkpost', '📌 Đăng / làm mới bảng ticket', ButtonStyle.Success),
         button('setup:tkforum', '📰 Kênh TICKET HỖ TRỢ', ButtonStyle.Secondary),
         button('setup:tknotice', '📢 Kênh thông báo ticket', ButtonStyle.Secondary),
-        button('setup:tkname', '✏️ Tên nhân viên ẩn danh', ButtonStyle.Secondary),
+        button('setup:tkname', '✏️ Tên nhân viên ẩn danh', ButtonStyle.Secondary)
+      ),
+      new ActionRowBuilder().addComponents(
+        button('setup:tkarchive', '🗂 Kênh lưu trữ ticket', ButtonStyle.Secondary),
         button('setup:tkback', '↩ Tính năng', ButtonStyle.Secondary)
       ),
     ],

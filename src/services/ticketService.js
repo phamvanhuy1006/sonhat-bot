@@ -4,6 +4,7 @@ const db = require('../db');
 const DEFAULT_STAFF_NAME = 'Nhân viên ẩn danh';
 const FORUM_NAME = 'TICKET HỖ TRỢ';
 const FORUM_TAGS = ['Nhận Thưởng', 'Tặng Quà'];
+const ARCHIVE_FORUM_NAME = 'LƯU TRỮ TICKET';
 
 const KINDS = {
   reward: {
@@ -41,6 +42,11 @@ function postName(no, creatorName) {
   const name = String(creatorName || '').replace(/\s+/g, ' ').trim() || 'Thành viên';
   const head = `${String(no).padStart(4, '0')} - `;
   return `${head}${name}`.slice(0, 100).trim();
+}
+// Title of a closed ticket's conversation archive post: "archive-nhan-thuong-0008 - <creator>" (Discord caps at 100).
+function archivePostName(kind, no, creatorName) {
+  const name = String(creatorName || '').replace(/\s+/g, ' ').trim() || 'Thành viên';
+  return `${archiveName(kind, no)} - ${name}`.slice(0, 100).trim();
 }
 const formatVnd = (vnd) => `${String(Math.trunc(Number(vnd) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, '.')} VND`;
 
@@ -143,6 +149,7 @@ module.exports = {
   DEFAULT_STAFF_NAME,
   FORUM_NAME,
   FORUM_TAGS,
+  ARCHIVE_FORUM_NAME,
   staffLabelOf,
   isKind,
   formatNo,
@@ -151,6 +158,7 @@ module.exports = {
   tagOf,
   forumTagName,
   postName,
+  archivePostName,
   formatVnd,
   parseVnd,
   staffRoleIds,

@@ -4,7 +4,7 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, ContainerBuilder, ModalBuilder, LabelBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
 const { textDisplay, separator, v2Payload } = require('./common');
 const { discordTs } = require('../../utils/time');
-const { KINDS, DEFAULT_STAFF_NAME, staffLabelOf, formatNo, formatVnd } = require('../../services/ticketService');
+const { KINDS, DEFAULT_STAFF_NAME, staffLabelOf, formatNo, archiveName, formatVnd } = require('../../services/ticketService');
 
 const BOARD_COLOR = 0x5865f2;
 const OPEN_COLOR = 0x2ecc71;
@@ -90,8 +90,8 @@ function buildTicketChannelPanel(ticket) {
 }
 
 // The staff-only record post in the TICKET HỖ TRỢ forum: same facts as the thread panel, no buttons, a link back to
-// the private conversation thread. Kept up to date when the creator confirms and when staff close the ticket.
-function buildTicketForumRecord(ticket) {
+// the private conversation thread (or its LƯU TRỮ TICKET copy once the thread was archived) .
+function buildTicketForumRecord(ticket, { archivePostId } = {}) {
   const k = KINDS[ticket.kind] || KINDS.support;
   const closed = ticket.status === 'closed';
   const confirmed = Boolean(ticket.confirmedAt);
@@ -106,7 +106,8 @@ function buildTicketForumRecord(ticket) {
   if (closed && ticket.amountVnd) lines.push(`💰 Đã tài trợ: ${formatVnd(ticket.amountVnd)}`);
   if (closed) {
     if (ticket.closedAt) lines.push(`🔒 Đóng lúc: ${ts(ticket.closedAt)}${ticket.closedBy ? ` bởi <@${ticket.closedBy}>` : ''}`);
-    if (ticket.channelId) lines.push(`🔗 Thread trao đổi: <#${ticket.channelId}>`);
+    if (archivePostId) lines.push(`🗂 Hội thoại lưu trữ: <#${archivePostId}>`);
+    else if (ticket.channelId) lines.push(`🔗 Thread trao đổi: <#${ticket.channelId}>`);
     lines.push('');
     lines.push('-# Ticket đã đóng. Bài post được giữ lại trong kênh TICKET HỖ TRỢ để quản lý đối chiếu khi cần.');
   } else {
@@ -118,6 +119,88 @@ function buildTicketForumRecord(ticket) {
     .setAccentColor(closed ? CLOSED_COLOR : confirmed ? CONFIRMED_COLOR : OPEN_COLOR)
     .addTextDisplayComponents(textDisplay(lines.join('\n')));
   return v2Payload([container]);
+}
+
+const ARCHIVE_LIMIT = 1900; // below Discord's 2000-character message cap
+
+function archiveAuthor(member, author) {
+  const name = (member && member.displayName) || (author && (author.displayName || author.globalName || author.username)) || '';
+  return String(name || '').replace(/\s+/g, ' ').trim() || 'Thành viên';
+}
+
+// The staff-only LƯU TRỮ TICKET forum post for a closed ticket: its facts plus the whole conversation, packed into
+// messages under Discord's 2000-character limit. The bot's anonymous staff replies are kept exactly as sent; attachments
+// are re-uploaded (`files`) so the transcript stays readable after Discord's CDN links expire.
+function buildTicketArchive(ticket, messages, { botId } = {}) {
+  const k = KINDS[ticket.kind] || KINDS.support;
+  const header = [
+    `## ${k.emoji} ${archiveName(ticket.kind, ticket.no)} · ${k.label}`,
+    `👤 Chủ ticket: <@${ticket.creatorId}>`,
+    `🕒 Mở lúc: ${ts(ticket.createdAt)}`,
+    '📌 Trạng thái: 🔒 Đã đóng',
+  ];
+  if (ticket.confirmedAt) header.push(`${k.confirmedAtLabel}: ${ts(ticket.confirmedAt)}`);
+  if (ticket.amountVnd) header.push(`💰 Đã tài trợ: ${formatVnd(ticket.amountVnd)}`);
+  if (ticket.closedAt) header.push(`🔒 Đóng lúc: ${ts(ticket.closedAt)}${ticket.closedBy ? ` bởi <@${ticket.closedBy}>` : ''}`);
+  header.push('', '**💬 Hội thoại**');
+
+  const chunks = [];
+  let cur = { lines: [], files: [], len: 0 };
+  const flush = () => {
+    if (!cur.lines.length) return;
+    chunks.push({ content: cur.lines.join('\n'), files: cur.files });
+    cur = { lines: [], files: [], len: 0 };
+  };
+  const pushLine = (text, files = []) => {
+    const pieces = [];
+    let rest = String(text ?? '');
+    while (rest.length > ARCHIVE_LIMIT) {
+      let cut = rest.lastIndexOf('\n', ARCHIVE_LIMIT);
+      if (cut < ARCHIVE_LIMIT / 2) cut = ARCHIVE_LIMIT;
+      pieces.push(rest.slice(0, cut));
+      rest = rest.slice(cut).replace(/^\n/, '');
+    }
+    pieces.push(rest);
+    for (let i = 0; i < pieces.length; i++) {
+      const piece = pieces[i];
+      const need = piece.length + 1;
+      const last = i === pieces.length - 1;
+      const extraFiles = last ? files : [];
+      if (cur.lines.length && (cur.len + need > ARCHIVE_LIMIT || cur.files.length + extraFiles.length > 10)) flush();
+      cur.lines.push(piece);
+      cur.len += need;
+      if (last) cur.files.push(...files);
+    }
+  };
+
+  for (const line of header) pushLine(line);
+  let entries = 0;
+  for (const m of messages || []) {
+    if (!m || (ticket.messageId && m.id === ticket.messageId)) continue;
+    if (typeof m.type === 'number' && m.type !== 0 && m.type !== 19) continue;
+    const content = String(m.content || '').trim();
+    const atts = m.attachments ? [...m.attachments.values()] : [];
+    if (!content && !atts.length) continue;
+    const at = m.createdTimestamp || (m.createdAt ? new Date(m.createdAt).getTime() : null);
+    const stamp = at ? `${discordTs(new Date(at), 't')} ${discordTs(new Date(at), 'd')}` : '';
+    const prefix = stamp ? `[${stamp}] ` : '';
+    const isBot = botId && m.author && m.author.id === botId;
+    const body = isBot ? content : `**${archiveAuthor(m.member, m.author)}**:${content ? ` ${content}` : ''}`;
+    const lines = [`${prefix}${body}`];
+    const files = [];
+    for (const a of atts) {
+      const url = a && (a.url || a.proxyURL);
+      if (!url) continue;
+      const name = (a && a.name) || 'tệp';
+      lines.push(`📎 [${name}](${url})`);
+      if (/^https?:\/\//.test(url)) files.push({ attachment: url, name });
+    }
+    lines.forEach((text, idx) => pushLine(text, idx === lines.length - 1 ? files : []));
+    entries += 1;
+  }
+  if (!entries) pushLine('-# Không có tin nhắn nào trong thread.');
+  flush();
+  return { chunks };
 }
 
 // Staff modal for an anonymous reply: the bot posts the text under a generic staff name (no manager name / avatar).
@@ -170,4 +253,4 @@ function buildCloseModal(ticket) {
     );
 }
 
-module.exports = { buildTicketBoard, buildTicketChannelPanel, buildTicketForumRecord, buildSayModal, buildCloseModal, buildStaffNameModal };
+module.exports = { buildTicketBoard, buildTicketChannelPanel, buildTicketForumRecord, buildTicketArchive, buildSayModal, buildCloseModal, buildStaffNameModal };
